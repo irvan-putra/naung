@@ -8,7 +8,7 @@ A fictional-store demo with a public chat frontend on GitHub Pages and a chat ba
 
 The Pages frontend renders the live fictional catalog, stock, Delta Chat bot status and public invite, archived public conversation, and server details from read-only JSON routes. Its backend base URL is configured once in `docs/index.html`. Sandbox checkout runs on Pages; the NEO host keeps the backend APIs, Delta Chat bot and payment notifications. Human-facing NEO paths redirect permanently to their matching Pages sections. Existing bot-issued NEO checkout links redirect with order details preserved.
 
-The visitor chat and linked Delta Chat group are public, not private. Do not enter secrets or personal payment details. Instinct stand-in replies are checked about once an hour and can take up to an hour.
+The visitor chat and linked Delta Chat group are public, not private. Do not enter secrets or personal payment details. Instinct stand-in replies are checked about once a day and can take about a day. Posts made only in the Delta Chat group can be missed.
 
 ### Cross-origin visitor and Pages read APIs
 
