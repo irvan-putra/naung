@@ -1,16 +1,16 @@
 {
   "check": "uptime",
-  "ran_at": "2026-12-01T10:38:45+07:00",
+  "ran_at": "2026-12-01T10:40:10+07:00",
   "status": "ok",
   "frontend": {
     "url": "https://vanipy.com/naung/",
     "http_status": 200,
-    "ms": 289
+    "ms": 261
   },
   "backend": {
     "url": "https://irvan.app.neoapp.id/",
     "http_status": 301,
-    "ms": 731
+    "ms": 924
   },
   "expected_interval_hours": 6,
   "note": "Reachability only; does not prove the bot answers."
