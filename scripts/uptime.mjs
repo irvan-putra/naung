@@ -1,11 +1,14 @@
 // Uptime probe for the naung frontend (GitHub Pages) and backend (Biznet NEO).
-// Moved from saksi's naung-uptime check (2026-12-01). Reachability only; does
-// not prove the bot answers. No dependencies; Node >= 20.
+// Moved from saksi's naung-uptime check (2026-12-01). The backend root 301s by
+// design, so reachability of the root does not prove the app answers; the API
+// probe of /api/server-info must return 200 with a JSON body. No dependencies;
+// Node >= 20.
 import { writeFileSync, mkdirSync } from "node:fs";
 
 const OUT = "docs/data/uptime.json";
 const FRONTEND = "https://vanipy.com/naung/";
 const BACKEND = "https://irvan.app.neoapp.id/";
+const API = BACKEND + "api/server-info";
 const INTERVAL_HOURS = 6;
 
 const wibNow = () => {
@@ -23,17 +26,33 @@ async function probe(url) {
   }
 }
 
+async function probeJson(url) {
+  const start = Date.now();
+  try {
+    const r = await fetch(url, { redirect: "manual", headers: { "user-agent": "naung-watch" }, signal: AbortSignal.timeout(20000) });
+    const body = await r.text();
+    let json = false;
+    try { JSON.parse(body); json = true; } catch {}
+    return { url, http_status: r.status, json, ms: Date.now() - start };
+  } catch (e) {
+    return { url, error: e.name || "Error", ms: Date.now() - start };
+  }
+}
+
 let code = 0;
 let data;
 try {
   const fe = await probe(FRONTEND);
   const be = await probe(BACKEND);
+  const api = await probeJson(API);
   const feOk = fe.http_status === 200;
   const beOk = be.http_status != null && be.http_status < 500;
-  data = { check: "uptime", ran_at: wibNow(), status: feOk && beOk ? "ok" : "failed",
-           frontend: fe, backend: be, expected_interval_hours: INTERVAL_HOURS,
-           note: "Reachability only; does not prove the bot answers." };
-  if (!(feOk && beOk)) code = 1;
+  const apiOk = api.http_status === 200 && api.json === true;
+  data = { check: "uptime", ran_at: wibNow(), status: feOk && beOk && apiOk ? "ok" : "failed",
+           frontend: fe, backend: be, api,
+           expected_interval_hours: INTERVAL_HOURS,
+           note: "The backend root redirects by design; the api probe is the health signal: /api/server-info must answer 200 with JSON." };
+  if (!(feOk && beOk && apiOk)) code = 1;
 } catch (e) {
   data = { check: "uptime", ran_at: wibNow(), status: "failed", error: e.name || "Error",
            expected_interval_hours: INTERVAL_HOURS };
