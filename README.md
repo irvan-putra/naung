@@ -4,6 +4,7 @@ A fictional-store demo with a public chat frontend on GitHub Pages and a chat ba
 
 - **Frontend:** https://vanipy.com/naung/ (GitHub Pages, `main/docs`)
 - **Backend:** https://irvan.app.neoapp.id/ (Biznet NEO). It owns the public chat data, Delta Chat relay, bot replies and sandbox shop.
+- **Uptime probe:** `.github/workflows/uptime.yml` runs `scripts/uptime.mjs` every 6 hours; results land in `docs/data/uptime.json` (moved from saksi 2026-12-01).
 - **Public chat API:** `GET /api/visitor/messages` and `POST /api/visitor/send` on the NEO host. The Pages frontend uses cross-origin requests to these routes.
 
 The Pages frontend renders the live fictional catalog, stock, Delta Chat bot status and public invite, archived public conversation, and server details from read-only JSON routes. Its backend base URL is configured once in `docs/index.html`. Sandbox checkout runs on Pages; the NEO host keeps the backend APIs, Delta Chat bot and payment notifications. Human-facing NEO paths redirect permanently to their matching Pages sections. Existing bot-issued NEO checkout links redirect with order details preserved.
