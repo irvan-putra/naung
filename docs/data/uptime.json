@@ -1,16 +1,16 @@
 {
   "check": "uptime",
-  "ran_at": "2026-12-06T03:36:01+07:00",
+  "ran_at": "2026-12-06T10:43:15+07:00",
   "status": "ok",
   "frontend": {
     "url": "https://vanipy.com/naung/",
     "http_status": 200,
-    "ms": 278
+    "ms": 109
   },
   "backend": {
     "url": "https://irvan.app.neoapp.id/",
     "http_status": 301,
-    "ms": 733
+    "ms": 840
   },
   "api": {
     "url": "https://irvan.app.neoapp.id/api/server-info",
