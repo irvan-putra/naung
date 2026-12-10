@@ -34,6 +34,30 @@ const ITEMS = storedShop ? storedShop.items : [
 // creating_payment -> awaiting_payment -> paid|failed|cancelled|expired(->refunded)
 const orders = new Map(storedShop ? storedShop.orders : []);
 const FINAL = new Set(['paid', 'failed', 'cancelled', 'expired', 'refunded']);
+
+// Provider status cache (webhook-first). A Midtrans notification is the primary
+// source of truth; provider polls only fill gaps (a missed notification, a
+// mobile wallet user who never returns to the page). Every reader shares one
+// per-order result, so the 5s browser poll and the reconcile loop do not each
+// trigger a provider request. Repeated provider failures back off per order.
+const STATUS_TTL_MS = 30000;          // a verified answer is reused this long
+const CHECK_BACKOFF_MIN_MS = 15000;   // first retry after a failed check
+const CHECK_BACKOFF_MAX_MS = 300000;  // backoff cap
+const LOOKUP_TTL_MS = 30000;          // restart-recovery lookups, incl. misses
+const inflightChecks = new Map();     // orderId -> in-flight provider read
+const providerLookups = new Map();    // orderId -> { at, data }
+function checkDue(order, now = Date.now()) {
+  return !order.nextCheckAt || now >= order.nextCheckAt;
+}
+function scheduleCheck(order, delayMs) {
+  order.nextCheckAt = Date.now() + delayMs;
+}
+function backoffCheck(order) {
+  const prev = Number(order.checkBackoffMs) || 0;
+  order.checkBackoffMs = prev ? Math.min(prev * 2, CHECK_BACKOFF_MAX_MS) : CHECK_BACKOFF_MIN_MS;
+  scheduleCheck(order, order.checkBackoffMs);
+  saveShop();
+}
 const paidEvents = new Map(storedShop ? storedShop.paidEvents : []);
 let drainingPaidEvents = false;
 async function drainPaidEvents(deliver) {
@@ -159,6 +183,10 @@ function applyProvider(order, ts, fraud) {
   } else if (FINAL.has(order.state)) releaseReservation(order);
   order.providerStatus = String(ts || '');
   order.updatedAt = Date.now();
+  // A verified provider answer (notification or poll) resets any backoff and is
+  // served from cache to every reader until the TTL runs out.
+  order.checkBackoffMs = 0;
+  scheduleCheck(order, STATUS_TTL_MS);
   if (firstPaid && !paidEvents.has(order.orderId)) {
     paidEvents.set(order.orderId, { orderId: order.orderId, itemName: order.itemName,
       amount: order.amount, stockRemaining: inventory.get(order.itemId).stock,
@@ -235,21 +263,35 @@ async function createOrder(itemId, options = {}) {
   return order;
 }
 
-async function refreshStatus(order) {
+async function refreshStatus(order, options = {}) {
   if (!configured() || !order || FINAL.has(order.state)) return;
-  order.lastCheckedAt = Date.now();
-  const res = await fetch(`${CORE_BASE}/v2/${encodeURIComponent(order.orderId)}/status`, {
-    headers: { authorization: 'Basic ' + Buffer.from(`${SERVER_KEY}:`).toString('base64') },
-  }).catch(() => null);
-  // 404 before the customer picks a method means "not attempted yet".
-  if (!res || !res.ok) return;
-  const data = await res.json().catch(() => null);
-  if (!data || !data.transaction_status) return;
-  if (Number(data.gross_amount) !== order.amount || (data.order_id && data.order_id !== order.orderId) || (data.currency && data.currency !== 'IDR')) {
-    order.providerStatus = 'payment verification mismatch';
-    return;
-  }
-  applyProvider(order, data.transaction_status, data.fraud_status);
+  // One provider read per order at a time: concurrent polls share the result.
+  const running = inflightChecks.get(order.orderId);
+  if (running) return running;
+  // Inside the cache window (or a failure backoff) the last answer stands.
+  if (!options.force && !checkDue(order)) return;
+  const run = (async () => {
+    order.lastCheckedAt = Date.now();
+    const res = await fetch(`${CORE_BASE}/v2/${encodeURIComponent(order.orderId)}/status`, {
+      headers: { authorization: 'Basic ' + Buffer.from(`${SERVER_KEY}:`).toString('base64') },
+    }).catch(() => null);
+    // 404 before the customer picks a method means "not attempted yet". Any
+    // provider hiccup retries later with a growing delay, not on every poll.
+    if (!res || !res.ok) return backoffCheck(order);
+    const data = await res.json().catch(() => null);
+    if (!data || !data.transaction_status) return backoffCheck(order);
+    if (Number(data.gross_amount) !== order.amount || (data.order_id && data.order_id !== order.orderId) || (data.currency && data.currency !== 'IDR')) {
+      // A mismatch is a completed check: keep polling rare, but never retry fast.
+      order.providerStatus = 'payment verification mismatch';
+      order.checkBackoffMs = 0;
+      scheduleCheck(order, STATUS_TTL_MS);
+      saveShop();
+      return;
+    }
+    applyProvider(order, data.transaction_status, data.fraud_status);
+  })().finally(() => { inflightChecks.delete(order.orderId); });
+  inflightChecks.set(order.orderId, run);
+  return run;
 }
 
 let reconciling = false;
@@ -257,9 +299,12 @@ async function reconcilePending() {
   if (reconciling || !configured()) return;
   reconciling = true;
   try {
+    // Safety net only: webhooks settle orders first, so the loop picks up just
+    // the orders whose cached status is stale or whose backoff has run out.
+    const now = Date.now();
     const pending = [...orders.values()].filter(o => !FINAL.has(o.state)
-      && o.state !== 'creating_payment' && Date.now() - (o.lastCheckedAt || 0) >= 30000)
-      .sort((a,b) => (a.lastCheckedAt || 0) - (b.lastCheckedAt || 0)).slice(0,10);
+      && o.state !== 'creating_payment' && checkDue(o, now))
+      .sort((a,b) => (a.nextCheckAt || 0) - (b.nextCheckAt || 0)).slice(0,10);
     await Promise.all(pending.map(o => refreshStatus(o)));
   } finally { reconciling = false; }
 }
@@ -279,6 +324,8 @@ function handleNotification(body) {
   if (expect !== signature) return { ok: false, reason: 'bad signature' };
   const order = orders.get(orderId);
   if (order && Number(b.gross_amount) !== order.amount) return { ok: false, reason: 'amount mismatch' };
+  // Webhook-first: the provider just reported the truth, so readers reuse it
+  // and any poll backoff is cleared (applyProvider persists the order).
   if (order) applyProvider(order, b.transaction_status, b.fraud_status);
   return { ok: true, known: Boolean(order) };
 }
@@ -288,20 +335,25 @@ function handleNotification(body) {
 // (read-only GET, demo ids only) and present a minimal provider-verified view.
 async function lookupProvider(orderId) {
   if (!configured() || !/^NAUNGDEMO-[0-9]+-[0-9a-f]+$/.test(String(orderId || ''))) return null;
+  // Shared cache, including misses: a confirmation link polled every 5s after a
+  // restart must not hit the provider every time.
+  const cached = providerLookups.get(orderId);
+  if (cached && Date.now() - cached.at < LOOKUP_TTL_MS) return cached.data;
   const res = await fetch(`${CORE_BASE}/v2/${encodeURIComponent(orderId)}/status`, {
     headers: { authorization: 'Basic ' + Buffer.from(`${SERVER_KEY}:`).toString('base64') },
   }).catch(() => null);
-  if (!res || !res.ok) return null;
-  const data = await res.json().catch(() => null);
-  if (!data || !data.transaction_status) return null;
-  return {
+  const data = res && res.ok ? await res.json().catch(() => null) : null;
+  const recovered = data && data.transaction_status ? {
     orderId: String(data.order_id || orderId),
     itemName: 'Order details recovered from Midtrans (local record cleared by a server restart)',
     amount: Math.round(Number(data.gross_amount || 0)),
     state: mapProviderStatus(data.transaction_status, data.fraud_status),
     providerStatus: String(data.transaction_status || ''),
     updatedAt: Date.now(),
-  };
+  } : null;
+  providerLookups.set(orderId, { at: Date.now(), data: recovered });
+  if (providerLookups.size > 200) providerLookups.delete(providerLookups.keys().next().value);
+  return recovered;
 }
 
 function publicOrder(o) {

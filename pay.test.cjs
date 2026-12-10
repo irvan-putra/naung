@@ -125,3 +125,65 @@ test('dimensional catalog has two character stalls, sane demo pricing/stock and 
  const html=p.payPage((t,b)=>b);assert.ok(!/Naung Software|SaaS Starter|API Support Pack|Pro License/.test(html));assert.ok(html.includes('not affiliated with or endorsed by Marvel'));
  const response=await p.marketCommand('/buy pool-duck');assert.ok(response.startsWith('Deadpool (bot):'));assert.ok(response.includes('/pay?order_id='));
 });
+
+test('webhook-first: a notification settles the order and readers reuse it without a provider request',async()=>{
+ const p=fresh();const o=await p.createOrder('stark-holo');
+ let providerCalls=0;const original=global.fetch;
+ global.fetch=async()=>{providerCalls++;return new Response(JSON.stringify({transaction_status:'settlement',gross_amount:String(o.amount)+'.00',order_id:o.orderId,currency:'IDR'}));};
+ try {
+   notify(p,o,'settlement');assert.equal(o.state,'paid');assert.equal(p.catalog()[0].stock,23);
+   await p.refreshStatus(o);await p.refreshStatus(o);
+   assert.equal(providerCalls,0);
+   assert.equal(p.catalog()[0].stock,23);
+ } finally {global.fetch=original;}
+});
+test('shared status cache: concurrent and repeated reads make one provider request per order',async()=>{
+ const p=fresh();const o=await p.createOrder('stark-lamp');
+ let providerCalls=0;const original=global.fetch;
+ global.fetch=async()=>{providerCalls++;await new Promise(r=>setTimeout(r,10));return new Response(JSON.stringify({transaction_status:'pending',gross_amount:String(o.amount)+'.00',order_id:o.orderId,currency:'IDR'}));};
+ try {
+   await Promise.all([p.refreshStatus(o),p.refreshStatus(o),p.refreshStatus(o)]);
+   assert.equal(providerCalls,1);
+   await p.refreshStatus(o);assert.equal(providerCalls,1);
+   o.nextCheckAt=Date.now()-1;await p.refreshStatus(o);assert.equal(providerCalls,2);
+ } finally {global.fetch=original;}
+});
+test('provider failures back off per order up to a cap and a notification resets it',async()=>{
+ const p=fresh();const o=await p.createOrder('pool-duck');
+ let providerCalls=0;const original=global.fetch;
+ global.fetch=async()=>{providerCalls++;return new Response('{}',{status:503});};
+ try {
+   await p.refreshStatus(o);assert.equal(providerCalls,1);assert.equal(o.checkBackoffMs,15000);
+   await p.refreshStatus(o);assert.equal(providerCalls,1);
+   o.nextCheckAt=Date.now()-1;await p.refreshStatus(o);assert.equal(providerCalls,2);assert.equal(o.checkBackoffMs,30000);
+   for(let i=0;i<10;i++){o.nextCheckAt=Date.now()-1;await p.refreshStatus(o);}
+   assert.equal(o.checkBackoffMs,300000);assert.ok(o.nextCheckAt>Date.now());
+ } finally {global.fetch=original;}
+ notify(p,o,'pending');assert.equal(o.checkBackoffMs,0);assert.ok(o.nextCheckAt>Date.now());
+});
+test('reconcile loop only checks orders whose cached status is stale',async()=>{
+ const p=fresh();const o=await p.createOrder('stark-keychain');
+ let providerCalls=0;const original=global.fetch;
+ global.fetch=async()=>{providerCalls++;return new Response(JSON.stringify({transaction_status:'pending',gross_amount:String(o.amount)+'.00',order_id:o.orderId,currency:'IDR'}));};
+ try {
+   await p.refreshStatus(o);assert.equal(providerCalls,1);
+   await p.reconcilePending();assert.equal(providerCalls,1);
+   o.nextCheckAt=Date.now()-1;await p.reconcilePending();assert.equal(providerCalls,2);
+ } finally {global.fetch=original;}
+});
+test('restart recovery lookups are cached, including misses, instead of polling the provider every time',async()=>{
+ const p=fresh();
+ let providerCalls=0;const original=global.fetch;
+ global.fetch=async()=>{providerCalls++;return new Response(JSON.stringify({transaction_status:'settlement',gross_amount:'25000.00',order_id:'NAUNGDEMO-123-abcdef',currency:'IDR'}));};
+ try {
+   assert.equal((await p.lookupProvider('NAUNGDEMO-123-abcdef')).state,'paid');
+   assert.equal((await p.lookupProvider('NAUNGDEMO-123-abcdef')).state,'paid');
+   assert.equal(providerCalls,1);
+ } finally {global.fetch=original;}
+ global.fetch=async()=>{providerCalls++;return new Response('{}',{status:404});};
+ try {
+   assert.equal(await p.lookupProvider('NAUNGDEMO-456-abcdef'),null);
+   assert.equal(await p.lookupProvider('NAUNGDEMO-456-abcdef'),null);
+   assert.equal(providerCalls,2);
+ } finally {global.fetch=original;}
+});
