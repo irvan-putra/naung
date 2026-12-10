@@ -1,5 +1,6 @@
 // Uptime probe for the naung frontend (GitHub Pages) and backend (Biznet NEO).
-// Moved from saksi's naung-uptime check (2026-12-01). The backend root 301s by
+// Moved from saksi's naung-uptime check (2026-12-01); daily since 2026-12-11
+// (his review choice: "run only daily"). The backend root 301s by
 // design, so reachability of the root does not prove the app answers; the API
 // probe of /api/server-info must return 200 with a JSON body. No dependencies;
 // Node >= 20.
@@ -9,7 +10,7 @@ const OUT = "docs/data/uptime.json";
 const FRONTEND = "https://vanipy.com/naung/";
 const BACKEND = "https://irvan.app.neoapp.id/";
 const API = BACKEND + "api/server-info";
-const INTERVAL_HOURS = 6;
+const INTERVAL_HOURS = 24;  // daily schedule, see .github/workflows/uptime.yml
 
 const wibNow = () => {
   const s = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Jakarta", hour12: false });
