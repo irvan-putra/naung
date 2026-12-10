@@ -1,10 +1,12 @@
 name: uptime
-# 6-hour reachability probe of the Pages frontend and NEO backend, moved from
-# saksi on 2026-12-01 at his ask. A red run means something is down or
-# unreachable; results land in docs/data/uptime.json (served by Pages).
+# Daily reachability probe of the Pages frontend and NEO backend, moved from
+# saksi on 2026-12-01 at his ask. Cadence changed 2026-12-11 from his review
+# choice ("naung uptime checks: run only daily"): one run a day instead of four,
+# same three probes. A red run means something is down or unreachable; results
+# land in docs/data/uptime.json (served by Pages).
 on:
   schedule:
-    - cron: '15 */6 * * *'   # github may delay scheduled runs
+    - cron: '15 2 * * *'   # 09:15 WIB; github may delay scheduled runs
   workflow_dispatch:
 permissions:
   contents: write
