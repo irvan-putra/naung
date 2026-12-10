@@ -11,8 +11,8 @@ import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
 
 const URL =
-  'https://github.com/irvan-putra/encore/releases/download/rpc-server-musl-20261122-0252/deltachat-rpc-server';
-const SHA256 = '744491f2dd202f7687fe9909d5b79453afc6f439de190fe4a8c0b214f3fb60fe';
+  'https://github.com/irvan-putra/senyap/releases/download/rpc-server-musl-20261124-1232/deltachat-rpc-server';
+const SHA256 = '68f683d158dd07ef8bb3be4c07f4796b33e7a08081881847c04952cf8a824bb8';
 const dest = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'deltachat-rpc-server');
 
 if (existsSync(dest)) {
