@@ -1,22 +1,22 @@
 {
   "check": "uptime",
-  "ran_at": "2026-12-18T15:06:49+07:00",
+  "ran_at": "2026-12-19T14:48:48+07:00",
   "status": "ok",
   "frontend": {
     "url": "https://vanipy.com/naung/",
     "http_status": 200,
-    "ms": 184
+    "ms": 176
   },
   "backend": {
     "url": "https://irvan.app.neoapp.id/",
     "http_status": 301,
-    "ms": 1048
+    "ms": 978
   },
   "api": {
     "url": "https://irvan.app.neoapp.id/api/server-info",
     "http_status": 200,
     "json": true,
-    "ms": 1053
+    "ms": 920
   },
   "expected_interval_hours": 24,
   "note": "The backend root redirects by design; the api probe is the health signal: /api/server-info must answer 200 with JSON."
