@@ -1,5 +1,5 @@
 // Uptime probe for the naung frontend (GitHub Pages) and backend (Biznet NEO).
-// Moved from saksi's naung-uptime check (2026-12-01); daily since 2026-12-11
+// This repo's naung-uptime check, moved in 2026-12-01; daily since 2026-12-11
 // (his review choice: "run only daily"). The backend root 301s by
 // design, so reachability of the root does not prove the app answers; the API
 // probe of /api/server-info must return 200 with a JSON body. No dependencies;

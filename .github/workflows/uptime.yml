@@ -1,6 +1,6 @@
 name: uptime
-# Daily reachability probe of the Pages frontend and NEO backend, moved from
-# saksi on 2026-12-01 at his ask. Cadence changed 2026-12-11 from his review
+# Daily reachability probe of the Pages frontend and NEO backend, moved into
+# this repo on 2026-12-01 at his ask. Cadence changed 2026-12-11 from his review
 # choice ("naung uptime checks: run only daily"): one run a day instead of four,
 # same three probes. A red run means something is down or unreachable; results
 # land in docs/data/uptime.json (served by Pages).
