@@ -1,0 +1,48 @@
+{
+  "captured_at": "2026-11-22T23:17:19.799675+00:00",
+  "captured_at_wib": "2026-11-23T06:17:19.799675+07:00",
+  "saved_from": "https://files.instinct.com/mtn5sabjyhrk-naung-saved-public-chats",
+  "what_this_is": "The public chat and shop catalog of the Naung demo, captured on 23 November 2026 at 06:17 WIB, before the disposable-compute migration. Public by design: the same capture was already published in this repository as the app's history seed.",
+  "overlap_note": "The web feed and the group page show the same conversation from two views. They overlap, so the records here are not 70 distinct messages; nothing was deduplicated or dropped.",
+  "conversations": [
+    {
+      "file": "web-feed.json",
+      "name": "Naung web feed - public visitor chat on the demo homepage",
+      "source_url": "https://irvan.app.neoapp.id/api/visitor/messages",
+      "record_count": 20,
+      "time_range": {
+        "from": "11:53",
+        "to": "14:05",
+        "kind": "clock time only, no date"
+      }
+    },
+    {
+      "file": "native-group.json",
+      "name": "Visitors #0qwrhr - DeltaChat group page",
+      "source_url": "https://irvan.app.neoapp.id/deltachat/chat?id=10",
+      "record_count": 50,
+      "time_range": {
+        "from": "2026-11-22T11:48:05.000Z",
+        "to": "2026-11-22T14:05:36.000Z",
+        "kind": "ISO 8601 as displayed"
+      }
+    }
+  ],
+  "total_records": 70,
+  "catalog": {
+    "file": "../catalog.json",
+    "entries": 6,
+    "note": "Shop catalog and stock as an opening balance. Orders, checkout links, payment events and reservations were not captured."
+  },
+  "raw_capture": {
+    "files": [
+      "../public-feed.json",
+      "../public-groups.html",
+      "../public-group-0.html",
+      "../catalog.json",
+      "../manifest.json",
+      "../history-seed.json"
+    ],
+    "note": "The unmodified capture, byte-identical to what the saved page held; manifest.json records each source URL, fetch time and SHA256."
+  }
+}
