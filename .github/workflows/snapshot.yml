@@ -1,0 +1,35 @@
+name: snapshot
+# Daily export of the demo's public data into this repo, at his ask 2026-12-22:
+# "check the data and make sure everything exported into naung repo". The
+# backend has no durable volume, so this repo is the copy that outlives a pod
+# replacement. Read-only against the service: the same public GET routes the
+# Pages frontend uses, never a private one. A red run means the fetch failed and
+# the last good snapshot was left in place.
+on:
+  schedule:
+    - cron: '45 2 * * *'   # 09:45 WIB, an hour after the uptime probe
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Snapshot public data
+        run: node scripts/snapshot-public.mjs
+      - name: Commit snapshot
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add archive/live
+          git config pull.rebase true
+          git diff --cached --quiet || git commit -m "snapshot: $(date -u +%Y-%m-%dT%H:%MZ)"
+          for i in 1 2 3; do
+            git pull --rebase -q && git push && exit 0
+            sleep 5
+          done
+          exit 1

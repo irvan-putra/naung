@@ -1,0 +1,65 @@
+{
+  "note": "Catalogue and stock as the service reports them. Orders, reservations and payment events are not exposed on any public route and are not captured here.",
+  "items": [
+    {
+      "id": "stark-holo",
+      "seller": "Ironman",
+      "name": "Holo-Desk Companion",
+      "price": 25000,
+      "pitch": "A tiny fictional assistant. Finally, someone impressed by your spreadsheets.",
+      "initialStock": 24,
+      "stock": 24,
+      "available": 24
+    },
+    {
+      "id": "stark-lamp",
+      "seller": "Ironman",
+      "name": "Pocket Arc Reactor Lamp",
+      "price": 45000,
+      "pitch": "All the glow, none of the actual reactor. My legal team insisted.",
+      "initialStock": 12,
+      "stock": 12,
+      "available": 12
+    },
+    {
+      "id": "stark-keychain",
+      "seller": "Ironman",
+      "name": "Nano-Armor Keychain",
+      "price": 15000,
+      "pitch": "Fictional nano-style flair. Finding your keys is still your job.",
+      "initialStock": 40,
+      "stock": 40,
+      "available": 40
+    },
+    {
+      "id": "pool-taco",
+      "seller": "Deadpool",
+      "name": "Portal Taco Token",
+      "price": 10000,
+      "pitch": "A pretend taco collectible. Even the fourth wall gets hungry.",
+      "initialStock": 30,
+      "stock": 30,
+      "available": 30
+    },
+    {
+      "id": "pool-duck",
+      "seller": "Deadpool",
+      "name": "Mercenary Rubber Duck",
+      "price": 20000,
+      "pitch": "Zero combat skills. Outstanding bathtub monologues. Suspiciously handsome.",
+      "initialStock": 19,
+      "stock": 19,
+      "available": 19
+    },
+    {
+      "id": "pool-stickers",
+      "seller": "Deadpool",
+      "name": "Fourth-Wall Sticker Pack",
+      "price": 12000,
+      "pitch": "Fictional stickers for very real commitment issues. No fourth walls harmed.",
+      "initialStock": 50,
+      "stock": 50,
+      "available": 50
+    }
+  ]
+}

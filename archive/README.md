@@ -13,3 +13,5 @@ Set NAUNG_BUNDLED_HISTORY=1 for the explicitly approved disposable deployment. I
 Import is atomic and one-time per runtime state directory, refuses existing app state, and never calls messaging/AI/shop-command/payment APIs. /history renders escaped historical quotes, separate from the live feed and AI context. Catalog stock is only a new opening balance: orders, reservations, payment and dedup journals are not restored.
 
 An ephemeral replacement loses all subsequent state on pod replacement. A new empty runtime re-imports only this fixed snapshot, resets the shop to these opening balances and creates new native identities/group. This is not ongoing backup or durable stock accounting.
+
+The rolling export of the current public data lives in `archive/live/`. It has a different basis: it is refreshed daily from the running service rather than captured once, and it is not covered by the exception above.

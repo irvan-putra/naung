@@ -1,0 +1,29 @@
+{
+  "note": "Public bot identity, published by the site itself so visitors can join the group. Rotates whenever the service gets a new native identity.",
+  "status": {
+    "botAddress": "xfcj9jto9@nine.testrun.org",
+    "characters": [
+      {
+        "name": "Ironman",
+        "address": "apov2uako@nine.testrun.org",
+        "ready": true
+      },
+      {
+        "name": "Deadpool",
+        "address": "w42zgkpux@nine.testrun.org",
+        "ready": true
+      }
+    ],
+    "invite": "https://i.delta.chat/#AE3C9DADFC39D1A966BF8FF665C22A0178EC4ED2&v=3&x=9Ie23k95MJ2zlx7Mn7f7-yYY&i=1kPSFS4r4rAVc1rXaZdNQ175&s=rRw06WWdTbFV90P0LWcOa53w&a=xfcj9jto9%40nine.testrun.org&n=Naung+%23xfcj9j&g=Visitors+%23xfcj9j",
+    "coreVersion": "v2.70.0-dev",
+    "coreSource": "encore fork (local binary)",
+    "chatCount": 2,
+    "echoed": 0,
+    "configured": true,
+    "messagingEnabled": true,
+    "publicMode": true,
+    "fenrirEnabled": true,
+    "ownerAutoAdded": true,
+    "sharedGroupLinked": true
+  }
+}

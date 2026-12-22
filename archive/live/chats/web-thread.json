@@ -1,0 +1,32 @@
+{
+  "count": 3,
+  "firstTimestamp": "2026-12-18T00:55:24.475Z",
+  "lastTimestamp": "2026-12-18T00:55:24.477Z",
+  "note": "Public web thread, oldest first, merged across runs and deduplicated by sender, timestamp and text. Public by design; never private 1:1 messages.",
+  "messages": [
+    {
+      "from": "Marketplace (bot)",
+      "origin": "bot",
+      "speaker": "Marketplace",
+      "text": "[Shop #xfcj9j] Opening inventory snapshot. Use /shop for current stock. Private storage is configured for chat, stock and listings.\nDimensional Marvel Stores, unofficial fan sandbox. Fictional wares, one unit per checkout. No real merchandise, money, delivery or payouts.\n\nIRONMAN | Stark Dimensional Outlet\nstark-holo: Holo-Desk Companion | Rp25.000 | quantity 24\n  Ironman (bot): A tiny fictional assistant. Finally, someone impressed by your spreadsheets.\nstark-lamp: Pocket Arc Reactor Lamp | Rp45.000 | quantity 12\n  Ironman (bot): All the glow, none of the actual reactor. My legal team insisted.\nstark-keychain: Nano-Armor Keychain | Rp15.000 | quantity 40\n  Ironman (bot): Fictional nano-style flair. Finding your keys is still your job.\n\nDEADPOOL | Fourth-Wall Gift Shop\npool-taco: Portal Taco Token | Rp10.000 | quantity 30\n  Deadpool (bot): A pretend taco collectible. Even the fourth wall gets hungry.\npool-duck: Mercenary Rubber Duck | Rp20.000 | quantity 19\n  Deadpool (bot): Zero combat skills. Outstanding bathtub monologues. Suspiciously handsome.\npool-stickers: Fourth-Wall Sticker Pack | Rp12.000 | quantity 50\n  Deadpool (bot): Fictional stickers for very real commitment issues. No fourth walls harmed.\n\nBuy: /buy item-id\nSell: /sell Demo item name | 25000 | 3\nStock/listings use private storage. Chat and order links are public.",
+      "time": "07:55 WIB",
+      "timestamp": "2026-12-18T00:55:24.475Z"
+    },
+    {
+      "from": "Deadpool (bot)",
+      "origin": "bot",
+      "speaker": "Deadpool",
+      "text": "[Deadpool #xfcj9j] Welcome to my Fourth-Wall Gift Shop: taco tokens Rp10,000, rubber ducks Rp20,000, sticker packs Rp12,000. Fictional wares, real attitude. /shop. Sandbox only.",
+      "time": "07:55 WIB",
+      "timestamp": "2026-12-18T00:55:24.477Z"
+    },
+    {
+      "from": "Ironman (bot)",
+      "origin": "bot",
+      "speaker": "Ironman",
+      "text": "[Ironman #xfcj9j] Stark Dimensional Outlet is online: holo companions Rp25,000, reactor-style lamps Rp45,000, keychains Rp15,000. Premium fictional tech, sensible demo prices. /shop or /buy item-id. No real goods or payouts.",
+      "time": "07:55 WIB",
+      "timestamp": "2026-12-18T00:55:24.477Z"
+    }
+  ]
+}
