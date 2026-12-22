@@ -47,6 +47,7 @@ each commit holds the state at that run.
   The demo's traffic has been a handful of messages a week.
 - A message the service never published on the web thread (posted only in the
   Delta Chat group) is not exported by this route at all.
+- The private state directory is `/tmp/naung-ephemeral` on a service with no volume, so nothing survives a pod replacement: chat, stock and bot identity all reset. This directory and git history are what carry the public data across one.
 - The service holds up to 100 web messages in memory. A restart before a
   snapshot run can therefore drop messages older than the 20 the API exposes.
   The daily run is what keeps that window from mattering.

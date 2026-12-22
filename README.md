@@ -45,11 +45,22 @@ The service reads its configuration from environment variables set on the NEO Ap
 | `NAUNG_TRUST_PROXY_XFF=true` | Trusts the first `X-Forwarded-For` value for per-IP limits. |
 | `NAUNG_NATIVE_TEST_DIR` | Test-only scratch directory. |
 
+Every value lives only on the NEO project, and NEO treats the secret ones as write-only: an agent can list the names but cannot read the values, and only the owner can reveal one in the portal. So each secret has a written recovery path rather than a stored copy, and every one of them can be regenerated:
+
+- `FENRIR_API_KEY`: from his Fenrir account, which issued the key.
+- `MIDTRANS_SERVER_KEY` and `MIDTRANS_CLIENT_KEY`: from the Midtrans dashboard, sandbox environment, where he manages the merchant keys.
+- `DC_DEMO_PASSWORD`: by reset; he sets a new one on the project.
+- `NAUNG_OWNER_CONTACT_INVITE`: from his own ArcaneChat profile, a fresh invite for the owner account.
+
+He sets all five, not an agent.
+
 ## Public data snapshot
 
 `scripts/snapshot-public.mjs` exports what the service publishes and nothing else: the public web conversation, the catalogue with stock, and the public bot identity (addresses, group invite, flags), into `archive/live/`. `.github/workflows/snapshot.yml` runs it daily and commits the result, so the public conversation outlives the backend. The script only GETs the same read-only routes the Pages frontend uses; it never posts, never restarts the service, and never reads a private route.
 
 Three things it cannot capture, because no public route exposes them: orders, reservations and payment events (the Midtrans sandbox dashboard is their only record, and a paid order shows up here as lower stock), private 1:1 chats and messages posted only in the group, and the native account databases and keys. `archive/live/README.md` has the details and the limits.
+
+`NAUNG_DATA_DIR` is `/tmp/naung-ephemeral` and the service runs with no volume, so the private state directory is the container's own `/tmp`. A pod replacement takes the chat, the stock and the bot identity with it, which is what happened on 18 December 2026. A volume was tried before and blocked deploys, so it stays off; the daily snapshot is the copy that survives the replacement.
 
 ## Private storage
 
