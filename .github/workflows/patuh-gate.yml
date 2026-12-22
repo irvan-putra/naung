@@ -1,0 +1,21 @@
+name: patuh consistency gate
+
+# The family's commit-identity check and push guard, on every push: the commit
+# being pushed must carry irvan-putra <irvan.putra@gmail.com> (or a recorded
+# third party's address, or a bot's), and the repository must carry patuh's own
+# ci/git-identity.sh and ci/push.sh. Added 2026-12-22, when a push landed 25
+# commits here as "bendang <dev@vanipy.com>" with no gate to catch it.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source-gate:
+    uses: irvan-putra/patuh/.github/workflows/release-gate.yml@5e1d1ffe3c8df82e6190ba4a6d8baee03d67992
+    with:
+      app: naung
+      published: false
