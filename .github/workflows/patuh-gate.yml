@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   source-gate:
-    uses: irvan-putra/patuh/.github/workflows/release-gate.yml@ae6df87c37c036406abd3d1c2f8e8d671bb0f70d
+    uses: irvan-putra/patuh/.github/workflows/release-gate.yml@8f5f772c698b874e1dcd210ccb1d25110e86b867
     with:
       app: naung
       published: false
