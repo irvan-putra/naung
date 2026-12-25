@@ -24,6 +24,6 @@ jobs:
     # Every commit a push carries is authored and committed by somebody this
     # repository records, and the guard files it carries are patuh's copies.
     # The check itself lives in cetakan so it can be fixed in one place.
-    uses: irvan-putra/cetakan/.github/workflows/identity-guard.yml@8504d342b6d7476d86663ab918481ed6f6abde80
+    uses: irvan-putra/cetakan/.github/workflows/identity-guard.yml@6d67a9dd53c0d52719b4f0f6ca208b0773a964cb
     with:
       before: ${{ github.event.before }}
