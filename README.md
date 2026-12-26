@@ -112,4 +112,10 @@ Delta Chat handset timestamps remain under the handset client's own settings.
 
 ---
 
+## Roadmap
+
+One line per open item, and the line points at the issue that carries it.
+
+- [#1 Vendor senyap's TypeScript bindings instead of taking them from npm](https://github.com/irvan-putra/naung/issues/1)
+
 Built with AI assistance (Instinct and others). Not everything has been reviewed by Irvan.
