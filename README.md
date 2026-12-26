@@ -10,6 +10,15 @@ A fictional-store demo with a public chat frontend on GitHub Pages and a chat ba
 
 The Pages frontend renders the live fictional catalog, stock, Delta Chat bot status and public invite, archived public conversation, and server details from read-only JSON routes. Its backend base URL is configured once in `docs/index.html`. Sandbox checkout runs on Pages; the NEO host keeps the backend APIs, Delta Chat bot and payment notifications. Human-facing NEO paths redirect permanently to their matching Pages sections. Existing bot-issued NEO checkout links redirect with order details preserved.
 
+### The Delta Chat core and client come from senyap
+
+Both halves of the Delta Chat stack are built from [senyap](https://github.com/irvan-putra/senyap), the fork of chatmail/core this project follows, and both are fetched at install time and checked against a pinned sha256:
+
+- `scripts/fetch-rpc-server.mjs` (postinstall) installs the `deltachat-rpc-server` binary into `bin/`, from the `rpc-server-musl-20261124-1232` release.
+- `scripts/fetch-rpc-client.mjs` (preinstall) installs the `@deltachat/jsonrpc-client` package into `vendor/deltachat-jsonrpc-client`, from the `jsonrpc-client-20261226-0122` release. `package.json` points at that directory through `file:` and `overrides`, so the client the app uses and the one inside `@deltachat/stdio-rpc-server` are the same fork build rather than whatever the npm registry has.
+
+An install fails rather than falling back when either download or checksum does not match. To move to a newer core, change the URL and sha256 in both scripts and the release tags named above.
+
 ### Payment status checks
 
 Midtrans notifications (`POST /api/pay/notification`, signature-verified) are the primary source of order state. Provider status reads only fill gaps: a verified answer is cached per order for 30 seconds and shared by every reader, concurrent reads of one order share one provider request, and failed provider reads back off per order (15 seconds doubling to a 5-minute cap) until a notification or a later successful read resets it. The 5-second checkout poll and the 15-second reconcile loop therefore stop causing repeated provider requests.

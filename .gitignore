@@ -5,3 +5,5 @@ bin/
 !.env.example
 *.log
 .DS_Store
+vendor/deltachat-jsonrpc-client/
+vendor/*.tgz

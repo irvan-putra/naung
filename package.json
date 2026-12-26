@@ -6,13 +6,17 @@
   "main": "server.js",
   "scripts": {
     "start": "node scripts/start.cjs",
-    "postinstall": "node scripts/fetch-rpc-server.mjs"
+    "postinstall": "node scripts/fetch-rpc-server.mjs",
+    "preinstall": "node scripts/fetch-rpc-client.mjs"
   },
   "engines": {
     "node": ">=18"
   },
   "dependencies": {
-    "@deltachat/jsonrpc-client": "^2.69.0",
+    "@deltachat/jsonrpc-client": "file:vendor/deltachat-jsonrpc-client",
     "@deltachat/stdio-rpc-server": "^2.69.0"
+  },
+  "overrides": {
+    "@deltachat/jsonrpc-client": "file:vendor/deltachat-jsonrpc-client"
   }
 }
