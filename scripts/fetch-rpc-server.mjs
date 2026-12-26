@@ -1,4 +1,4 @@
-// Downloads the encore (chatmail/core fork) deltachat-rpc-server binary,
+// Downloads the senyap (chatmail/core fork) deltachat-rpc-server binary,
 // pinned to a specific CI release with a SHA-256 check. Installs to
 // bin/deltachat-rpc-server, which dc.js prefers over the npm prebuilt.
 // Fails the install on download or checksum error so a deploy never
@@ -37,4 +37,4 @@ if (SHA256 && got !== SHA256) {
   process.exit(1);
 }
 chmodSync(dest, 0o755);
-console.log(`[fetch-rpc-server] installed encore deltachat-rpc-server (sha256 ${got})`);
+console.log(`[fetch-rpc-server] installed senyap deltachat-rpc-server (sha256 ${got})`);

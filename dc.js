@@ -1,6 +1,6 @@
 const { jakartaTime, cleanReply, historyTurns } = require('./chat-identity');
 // Delta Chat bot + web integration for the Naung demo.
-// Runs a real Delta Chat core (chatmail/core; built from the encore fork when
+// Runs a real Delta Chat core (chatmail/core; built from the senyap fork when
 // bin/deltachat-rpc-server is present, otherwise the npm prebuilt) inside this
 // service and talks to it over the official JSON-RPC API.
 //
@@ -70,11 +70,11 @@ async function selectCoreBinary() {
   if (!existsSync(localBin) || process.env.DELTA_CHAT_RPC_SERVER) return;
   const bad = await preflightBin(localBin);
   if (bad) {
-    state.lastError = `encore binary failed to start: ${bad}`;
-    coreSource = `npm prebuilt fallback (encore binary failed: ${bad})`;
+    state.lastError = `senyap binary failed to start: ${bad}`;
+    coreSource = `npm prebuilt fallback (senyap binary failed: ${bad})`;
   } else {
     process.env.DELTA_CHAT_RPC_SERVER = localBin;
-    coreSource = 'encore fork (local binary)';
+    coreSource = 'senyap fork (local binary)';
   }
 }
 
