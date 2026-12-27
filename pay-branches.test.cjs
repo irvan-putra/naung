@@ -133,3 +133,44 @@ test('a checkout lookup answers for a known order and an error for an unknown on
     assert.match(pay.checkoutOrder('NAUNGDEMO-0-nope').error, /No pending checkout/);
   } finally { globalThis.fetch = realFetch; }
 });
+
+test('a delivered payment event is marked delivered and not announced twice', async () => {
+  const pay = configured();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ token: 'tok', redirect_url: 'https://pay.example/1' }) });
+  try {
+    const order = await pay.createOrder(pay.catalog()[0].id);
+    const amount = String(order.amount) + '.00';
+    pay.handleNotification({ order_id: order.orderId, transaction_status: 'settlement', status_code: '200', gross_amount: amount, signature_key: sign(order.orderId, 200, amount) });
+    const seen = [];
+    // The event is only marked delivered when the handler says it took it.
+    await pay.drainPaidEvents(async (event) => { seen.push(event.orderId); return true; });
+    assert.deepEqual(seen, [order.orderId]);
+    await pay.drainPaidEvents(async (event) => { seen.push(event.orderId); return true; });
+    assert.equal(seen.length, 1, 'a delivered event is not handed out again');
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test('a provider lookup that fails or answers rubbish recovers nothing, and does not throw', async () => {
+  const pay = configured();
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => { throw new Error('provider down'); };
+    assert.equal(await pay.lookupProvider('NAUNGDEMO-1-abcdef'), null);
+    globalThis.fetch = async () => ({ ok: true, json: async () => { throw new Error('not json'); } });
+    assert.equal(await pay.lookupProvider('NAUNGDEMO-2-abcdef'), null);
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({}) });
+    assert.equal(await pay.lookupProvider('NAUNGDEMO-3-abcdef'), null);
+    assert.equal(await pay.lookupProvider('not-an-order-id'), null, 'only demo ids are looked up');
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test('the pay page lists the wares with their prices and no unescaped script', () => {
+  const pay = configured();
+  let body = null;
+  pay.payPage((title, b) => { body = b; return b; });
+  const first = pay.catalog()[0];
+  assert.match(body, new RegExp(first.name.slice(0, 12)));
+  assert.match(body, /Rp/);
+  assert.doesNotMatch(body, /<script>alert/);
+});

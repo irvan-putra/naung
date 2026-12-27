@@ -767,3 +767,33 @@ test('an incoming event from another account, from the bot itself or from a char
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(dc.state.echoed, 1, 'and a person with no display name is still answered');
 });
+
+test('a group message whose contact name and seen-mark fail still reaches the web thread', async () => {
+  const b = bootedCore({
+    messages: { 980: { id: 980, fromId: 2, text: 'in the group', isInfo: false } },
+  });
+  const { dc } = b;
+  await dc.ensureBoot();
+  let seen = null;
+  dc.bridge.onPeerMessage = async (m) => { seen = m; };
+  b.core.rpc.getContact = async () => { throw new Error('contact gone'); };
+  b.core.rpc.markseenMsgs = async () => { throw new Error('seen gone'); };
+  await dc.onIncoming(1, { msgId: 980, chatId: 42 });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(seen.from, 'someone', 'an unnamed sender is still a sender');
+  assert.equal(dc.state.echoed, 1);
+});
+
+test('a private message whose history cannot be read is answered with no history', async () => {
+  const b = bootedCore({
+    messages: { 990: { id: 990, fromId: 2, text: 'hello', isInfo: false } },
+    contacts: { 2: { displayName: 'Ann', address: 'ann@example.test' } },
+  });
+  const { dc } = b;
+  await dc.ensureBoot();
+  b.core.rpc.getMessageIds = async () => [1, 2, 3];
+  b.core.rpc.getMessage = async (accountId, id) => { if (id === 990) return { id: 990, fromId: 2, text: 'hello', isInfo: false }; throw new Error('history gone'); };
+  await dc.onIncoming(1, { msgId: 990, chatId: 9 });
+  const reply = b.sent.filter((m) => m.chatId === 9).at(-1);
+  assert.match(reply.text, /You said: hello/);
+});
