@@ -30,3 +30,8 @@ test('a bot line from someone else stays quoted context, a nameless speaker fall
   assert.equal(cleanReply(''), '');
   assert.equal(cleanReply('  plain  '), 'plain');
 });
+test('a history line with no speaker and no handle is still attributed to a participant', () => {
+  const quoted = historyTurns([{ text: 'hello there' }], 'Naung')[0];
+  assert.equal(quoted.role, 'user');
+  assert.match(quoted.content, /"speaker":"participant"/);
+});

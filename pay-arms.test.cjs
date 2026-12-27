@@ -281,3 +281,49 @@ test('the pay page escapes a listing name with markup in it', async () => {
     assert.match(page, /A &amp; B/);
   } finally { h.restore(); }
 });
+test('a confirmation lookup is refused when payments are off or the id is not a demo order', async () => {
+  const off = load({ vars: { MIDTRANS_SERVER_KEY: undefined, MIDTRANS_CLIENT_KEY: undefined }, fetchImpl: provider() });
+  try {
+    assert.equal(await off.pay.lookupProvider('NAUNGDEMO-1-abcdef'), null);
+  } finally { off.restore(); }
+  const h = load({ fetchImpl: provider() });
+  try {
+    assert.equal(await h.pay.lookupProvider('not-a-demo-order'), null);
+    assert.equal(await h.pay.lookupProvider(undefined), null);
+    const found = await h.pay.lookupProvider('NAUNGDEMO-9-abcdef');
+    assert.equal(found.orderId, 'NAUNGDEMO-9-abcdef');
+    assert.equal(found.amount, 25000);
+    assert.equal(found.state, 'awaiting_payment');
+    assert.equal(found.providerStatus, 'pending');
+  } finally { h.restore(); }
+});
+
+test('reconciling twice at once runs the check once', async () => {
+  let reads = 0;
+  const h = load({ fetchImpl: provider({ status: (id) => { reads += 1; return new Response(JSON.stringify({ transaction_status: 'pending', gross_amount: '25000.00', order_id: id, currency: 'IDR' }), { status: 200 }); } }) });
+  try {
+    const o = await h.pay.createOrder('stark-holo');
+    o.nextCheckAt = 0;
+    await Promise.all([h.pay.reconcilePending(), h.pay.reconcilePending()]);
+    assert.equal(reads, 1, 'the second call returns while the first is still running');
+  } finally { h.restore(); }
+});
+
+test('the confirmation cache keeps its newest two hundred lookups', async () => {
+  let calls = 0;
+  const h = load({ fetchImpl: provider({ status: (id) => { calls += 1; return new Response(JSON.stringify({ transaction_status: 'settlement', gross_amount: '25000.00', order_id: id }), { status: 200 }); } }) });
+  try {
+    for (let n = 0; n < 205; n += 1) await h.pay.lookupProvider('NAUNGDEMO-' + n + '-abcdef');
+    assert.equal(calls, 205);
+    assert.ok(await h.pay.lookupProvider('NAUNGDEMO-0-abcdef'));
+    assert.equal(calls, 206, 'the oldest entry was evicted and asked for again');
+  } finally { h.restore(); }
+});
+
+test('a session at the order limit refuses another checkout', () => {
+  const orders = Array.from({ length: 5000 }, (_, n) => { const orderId = 'NAUNGDEMO-' + n + '-abcdef'; return [orderId, { orderId, itemId: 'stark-holo', itemName: 'Holo', amount: 25000, state: 'paid', reserved: false, stockApplied: true, token: 't', redirectUrl: 'https://example.test/pay', providerStatus: 'settlement', updatedAt: 1 }]; });
+  const shop = { items: [item()], orders, inventory: [['stark-holo', { stock: 5, reserved: 0 }]], paidEvents: [] };
+  const r = runPay(shop, "require('./pay').createOrder('stark-holo').then(o=>process.stdout.write(JSON.stringify(o)))");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /demo order limit reached/);
+});

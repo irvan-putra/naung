@@ -66,3 +66,10 @@ test('a state write that fails stops the process instead of publishing unsaved s
   assert.equal(r.status, 74);
   assert.match(r.stderr, /Private state write failed/);
 });
+test('a state write that fails without an error code is still reported as a write error', () => {
+  const d = dir();
+  run(d, `require('./state-store').set('example',{x:1});`);
+  const r = run(d, `const fs=require('node:fs');const real=fs.openSync;fs.openSync=(...args)=>{throw new Error('synthetic failure');};require('./state-store').set('example',{x:2});`, false);
+  assert.equal(r.status, 74);
+  assert.match(r.stderr, /Private state write failed; stopping: write_error/);
+});
