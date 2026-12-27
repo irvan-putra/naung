@@ -8,7 +8,7 @@ const { createServer } = require('./server');
 
 const allowedOrigin = 'https://vanipy.com';
 
-async function serve(overrides = {}) {
+async function serve(overrides = {}, options = {}) {
   let clock = 0;
   const dc = {
     ensureBoot: async () => null,
@@ -47,7 +47,7 @@ async function serve(overrides = {}) {
     drainPaidEvents: async () => {},
     reconcilePending: async () => {},
   };
-  const store = { enabled: false, get: (key, fallback) => fallback, set: () => {} };
+  const store = options.store || { enabled: false, get: (key, fallback) => fallback, set: () => {} };
   const app = createServer({
     dc, pay, store,
     env: { PORT: '0' },
@@ -960,5 +960,23 @@ test('a file with an unknown extension is served as bytes rather than refused', 
     const res = await s.get('/bin/deltachat-rpc-server');
     assert.ok([200, 404].includes(res.status));
     if (res.status === 200) assert.match(res.headers.get('content-type'), /application\/octet-stream/);
+  } finally { await s.close(); }
+});
+test('the public thread keeps only its newest hundred messages', async () => {
+  const seeded = Array.from({ length: 100 }, (_, i) => ({ from: 'visitor', origin: 'human', text: 'old ' + i, time: '10:00', nativeHuman: true }));
+  let saved = { messages: seeded, payments: [], startup: [] };
+  const store = { enabled: false, get: (key, fallback) => (key === 'publicThread' ? saved : fallback), set: (key, value) => { if (key === 'publicThread') saved = value; } };
+  const s = await serve({}, { store });
+  try {
+    const posted = await s.get('/api/visitor/send', {
+      method: 'POST',
+      headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ text: 'the newest message' }),
+    });
+    assert.equal(posted.status, 200);
+    assert.ok(saved.messages.length <= 100, 'the thread is trimmed to a hundred messages');
+    const listed = await s.get('/api/visitor/messages');
+    const body = await listed.json();
+    assert.ok(body.messages.length > 0 && body.messages.length <= 20);
   } finally { await s.close(); }
 });

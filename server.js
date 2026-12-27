@@ -58,7 +58,7 @@ const startupWebMessages = new Set(savedPublic.startup);
 function savePublic() { store.set('publicThread', { messages: visitorMessages, payments: [...paymentWebAnnouncements], startup: [...startupWebMessages] }); }
 function appendPublic(message) {
   visitorMessages.push({ ...message, timestamp: message.timestamp || new Date().toISOString() });
-  if (visitorMessages.length > 100) visitorMessages.splice(0, visitorMessages.length - 100);
+  if (visitorMessages.length > 100) visitorMessages.splice(0, visitorMessages.length - 100); // the one place the public thread is capped: every append goes through here
   savePublic();
 }
 async function flushPaymentAnnouncements() {
@@ -70,7 +70,6 @@ async function flushPaymentAnnouncements() {
     if (!paymentWebAnnouncements.has(event.orderId)) {
       paymentWebAnnouncements.add(event.orderId);
       appendPublic({ from: 'Marketplace (bot)', origin: 'bot', speaker: 'Marketplace', text, time: jakartaTime() });
-      if (visitorMessages.length > 100) visitorMessages.splice(0, visitorMessages.length - 100);
     }
     return dc.bridge.relayOnce('payment:' + event.orderId, text, '[Payment ' + event.orderId + ']');
   });
@@ -118,7 +117,6 @@ async function publishStartupShop() {
         appendPublic({ from: entry.from, origin: 'bot', speaker: entry.from.split(' (')[0], text: entry.text, time: jakartaTime() });
       }
     }
-    if (visitorMessages.length > 100) visitorMessages.splice(0, visitorMessages.length - 100);
     // A newly created group has no audience. Delta Chat does not replay these
     // old messages to future joiners, so wait for its first human member.
     if (!arrivals.length && !(welcomedContacts.size && audience.length)) return;
@@ -174,7 +172,6 @@ async function publicReply(text, hist) {
 dc.bridge.onPeerMessage = async ({ from, text, origin = 'human', speakerId }) => {
   if (origin !== 'human') return;
   appendPublic({ from, text, origin: 'human', speakerId, nativeHuman: true, time: jakartaTime() });
-  if (visitorMessages.length > 100) visitorMessages.splice(0, visitorMessages.length - 100);
   // A character bot answers when a human in the group names it (owner
   // request 12:20); characters never react to bot/character messages, so
   // no bot-to-bot loop can start.
@@ -441,7 +438,6 @@ const server = http.createServer(async (req, res) => {
     const commerce = await pay.marketCommand(text);
     if (commerce) await publishAnswer({ from: 'Marketplace (bot)', text: commerce });
     else await publishAnswer(await publicReply(text, hist));
-    if (visitorMessages.length > 100) visitorMessages.splice(0, visitorMessages.length - 100);
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify({ ok: true, messages: visitorMessages.slice(-20).reverse().map(messageView) }));
     return;
@@ -464,12 +460,10 @@ const server = http.createServer(async (req, res) => {
       const commerce = await pay.marketCommand(text);
       if (commerce) {
         await publishAnswer({ from: 'Marketplace (bot)', text: commerce });
-        if (visitorMessages.length > 100) visitorMessages.splice(0, visitorMessages.length - 100);
         res.writeHead(303, { location: '/#visitor' }); res.end(); return;
       }
       const answer = await publicReply(text, hist);
       await publishAnswer(answer);
-      if (visitorMessages.length > 100) visitorMessages.splice(0, visitorMessages.length - 100);
     }
     res.writeHead(303, { location: '/#visitor' });
     res.end();
