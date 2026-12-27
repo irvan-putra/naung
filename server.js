@@ -1,24 +1,31 @@
-require('./history-seed').bootstrap();
 const { jakartaTime, messageView } = require('./chat-identity');
 // Minimal dependency-free web server for NEO App (web service).
 // Serves static files and two dynamic, per-request endpoints that prove
 // code executes on the server: /api/server-info (JSON) and /live (HTML).
-const http = require('node:http');
 const os = require('node:os');
 const { readFile } = require('node:fs/promises');
 const { join, normalize, extname } = require('node:path');
 
 const crypto = require('node:crypto');
-const dc = require('./dc');
-const pay = require('./pay');
-const store = require('./state-store');
 const { allowedPagesOrigin, visitorCorsHeaders, publicReadCorsHeaders, checkoutCorsHeaders, clientKey, createRateLimiter } = require('./public-api');
 
+// The service as a factory: it takes the bot, the store, the payment module and an environment,
+// and returns the server plus the pieces it publishes. Nothing listens here - start() does that,
+// and only the entry points call it.
+function createServer(deps = {}) {
+  const http = deps.http || require('node:http');
+  const dc = deps.dc || require('./dc');
+  const pay = deps.pay || require('./pay');
+  const store = deps.store || require('./state-store');
+  const env = deps.env || process.env;
+  const now = deps.now || Date.now;
+  const setInterval = deps.setInterval || globalThis.setInterval;
+  if (deps.bootstrap !== false) require('./history-seed').bootstrap();
 // HTTP Basic gate for Delta Chat messaging routes. Active only when the
 // operator sets DC_DEMO_PASSWORD; any username is accepted. Standard-library
 // constant-time comparison, no custom crypto.
 function demoAuthOk(req) {
-  const expected = process.env.DC_DEMO_PASSWORD;
+  const expected = env.DC_DEMO_PASSWORD;
   if (!expected) return true;
   const header = req.headers.authorization || '';
   if (!header.startsWith('Basic ')) return false;
@@ -88,10 +95,10 @@ async function publishStartupShop() {
     if (!state.configured || !state.sharedGroupLinked) return;
     const tag = String(state.botAddress || '').split('@')[0].slice(0, 6);
     const audience = await dc.bridge.publicAudience();
-    for (const id of audience) if (!memberFirstSeen.has(id)) memberFirstSeen.set(id, Date.now());
+    for (const id of audience) if (!memberFirstSeen.has(id)) memberFirstSeen.set(id, now());
     // Membership can appear before securejoin finishes. Give the handshake one
     // polling interval, then resend original IDs so old recipients deduplicate.
-    const arrivals = audience.filter(id => !welcomedContacts.has(id) && Date.now() - memberFirstSeen.get(id) >= 4000);
+    const arrivals = audience.filter(id => !welcomedContacts.has(id) && now() - memberFirstSeen.get(id) >= 4000);
     const keys = ['startup:shop:', 'startup:deadpool:', 'startup:ironman:'].map(k=>k+tag);
     if (startupDone) {
       if (arrivals.length && await dc.bridge.replayPublicHistory()) await welcomePublicHistory(arrivals);
@@ -181,8 +188,8 @@ dc.bridge.onPeerMessage = async ({ from, text, origin = 'human', speakerId }) =>
 };
 
 const root = __dirname;
-const port = Number(process.env.PORT) || 8080;
-const startedAt = Date.now();
+const port = Number(env.PORT) || 8080;
+const startedAt = now();
 let requestsTotal = 0;
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json', '.md': 'text/markdown; charset=utf-8' };
 
@@ -191,7 +198,7 @@ function serverInfo(req) {
     now: new Date().toISOString(),
     storageConfigured: store.enabled,
     stateId: store.enabled ? store.id : null,
-    uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
+    uptimeSeconds: Math.round((now() - startedAt) / 1000),
     pod: os.hostname(),
     node: process.version,
     pid: process.pid,
@@ -237,7 +244,7 @@ function livePage(info) {
 </html>`;
 }
 
-http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   requestsTotal += 1;
   const path = (req.url || '/').split('?')[0];
   const visitorApi = path === '/api/visitor/messages' || path === '/api/visitor/send';
@@ -346,13 +353,13 @@ http.createServer(async (req, res) => {
     if (req.method !== 'POST') { res.writeHead(405); res.end(); return; }
     const params = new URLSearchParams(await readBody(req));
     const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '';
-    const now = Date.now();
-    if (now - (payLastByIp.get(ip) || 0) < 2000) {
+    const stamp = now();
+    if (stamp - (payLastByIp.get(ip) || 0) < 2000) {
       res.writeHead(429, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: 'slow down' }));
       return;
     }
-    payLastByIp.set(ip, now);
+    payLastByIp.set(ip, stamp);
     const order = await pay.createOrder(String(params.get('item') || ''), { returnToPages: params.get('return') === 'pages' });
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify(order.error
@@ -421,7 +428,7 @@ http.createServer(async (req, res) => {
     const params = new URLSearchParams(rawBody);
     const text = String(params.get('text') || '').trim();
     if (!text || text.length > 500) { res.writeHead(400, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'write a message of 1 to 500 characters' })); return; }
-    const ipKey = clientKey(req, process.env.NAUNG_TRUST_PROXY_XFF === 'true');
+    const ipKey = clientKey(req, env.NAUNG_TRUST_PROXY_XFF === 'true');
     const globalLimit = visitorGlobalRate('all');
     const ipLimit = visitorRateByIp(ipKey);
     if (!globalLimit.allowed || !ipLimit.allowed) {
@@ -448,7 +455,7 @@ http.createServer(async (req, res) => {
     if (!(await dc.status()).configured) { res.writeHead(503, { 'content-type': 'text/plain', 'retry-after': '4' }); res.end('The bot team is still setting up. Please retry shortly.'); return; }
     const params = new URLSearchParams(await readBody(req));
     const text = String(params.get('text') || '').trim().slice(0, 500);
-    const ip = clientKey(req, process.env.NAUNG_TRUST_PROXY_XFF === 'true');
+    const ip = clientKey(req, env.NAUNG_TRUST_PROXY_XFF === 'true');
     if (text && visitorRateByIp(ip).allowed) {
       const at = jakartaTime(); // HH:MM WIB
       // Public-thread context (owner request 12:18): only this public
@@ -473,7 +480,7 @@ http.createServer(async (req, res) => {
     return;
   }
   if (path === '/deltachat/chats' || path === '/deltachat/chat' || path === '/deltachat/send') {
-    if (process.env.DC_DEMO_PASSWORD && !process.env.DC_DEMO_PUBLIC && !demoAuthOk(req)) {
+    if (env.DC_DEMO_PASSWORD && !env.DC_DEMO_PUBLIC && !demoAuthOk(req)) {
       res.writeHead(401, { 'www-authenticate': 'Basic realm="naung demo"', 'content-type': 'text/plain; charset=utf-8' });
       res.end('authentication required');
       return;
@@ -538,8 +545,27 @@ http.createServer(async (req, res) => {
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('not found');
   }
-}).listen(port, () => console.log(`listening on ${port}`));
+  });
 
-// Boot the Delta Chat bot in the background (creates its throwaway account on
-// first run); failures surface on /deltachat, never crash the web server.
-dc.ensureBoot().catch(() => null);
+  function start() {
+    server.listen(port, () => console.log(`listening on ${port}`));
+    // Boot the Delta Chat bot in the background (creates its throwaway account on first run);
+    // failures surface on /deltachat, never crash the web server.
+    dc.ensureBoot().catch(() => null);
+    return server;
+  }
+
+  return {
+    server, start, publishStartupShop, publicReply, publishAnswer, flushPaymentAnnouncements,
+    welcomePublicHistory, serverInfo, livePage, appendPublic, savePublic, demoAuthOk, readBody,
+    visitorMessages, paymentWebAnnouncements, startupWebMessages,
+  };
+}
+
+// The instance the service runs, created in one place. Nothing starts listening on require: the
+// entry point calls start(), and a test calls createServer with its own fakes.
+const app = createServer();
+module.exports = Object.assign({}, app, { createServer });
+
+// `node server.js`, and scripts/start.cjs, which requires this file and calls start().
+if (require.main === module) app.start();

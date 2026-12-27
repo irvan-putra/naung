@@ -6,7 +6,7 @@ const { spawn } = require('node:child_process');
 // Explicit disposable mode. Never reuse the old mounted native directory.
 if(process.env.NAUNG_BUNDLED_HISTORY === '1' && !process.env.NAUNG_DATA_DIR) process.env.NAUNG_DATA_DIR='/tmp/naung-ephemeral';
 if (!process.env.NAUNG_DATA_DIR) {
-  require('../server');
+  require('../server').start();
 } else {
   const root = path.resolve(process.env.NAUNG_DATA_DIR);
   const source = fs.realpathSync(path.join(__dirname, '..'));

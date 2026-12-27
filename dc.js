@@ -114,6 +114,10 @@ async function boot() {
   if (!acc) throw new Error('Saved main bot account is missing');
   state.accountId = acc.id;
   await dc.rpc.selectAccount(acc.id);
+  // Fire-and-forget on purpose: the core's event callback must not block, and a slow reply is
+  // better than a stalled core. Nothing here awaits the work, so a test that calls the registered
+  // handler must wait a tick before reading what it wrote - awaiting the handler itself waits for
+  // nothing at all.
   dc.on('IncomingMsg', (accountId, event) => {
     onIncoming(accountId, event).catch(err => { state.lastError = String(err).slice(0, 200); });
   });
