@@ -268,3 +268,72 @@ test('incoming events before boot are ignored rather than throwing', async () =>
   await b.handlers.IncomingMsg?.(1, { msgId: 1, chatId: 1 });
   assert.equal(b.dc.state.echoed, 0);
 });
+
+test('the public audience is the humans in the group, never the bot team or the bot itself', async () => {
+  const b = bootedCore({
+    contacts: {
+      2: { displayName: 'Ann', address: 'ann@example.test' },
+      3: { displayName: 'Ironman', address: 'ironman@nine.testrun.org' },
+    },
+  });
+  const { dc } = b;
+  await dc.ensureBoot();
+  assert.deepEqual(await dc.bridge.publicAudience(), [2]);
+  assert.equal(await dc.bridge.hasPublicAudience(), true);
+
+  b.core.rpc.getChatContacts = async () => [1];
+  assert.deepEqual(await dc.bridge.publicAudience(), []);
+  assert.equal(await dc.bridge.hasPublicAudience(), false);
+});
+
+test('an announcement is relayed once, found again by its marker, and never duplicated', async () => {
+  const b = bootedCore({ contacts: { 2: { displayName: 'Ann', address: 'ann@example.test' } } });
+  const { dc } = b;
+  await dc.ensureBoot();
+  const before = b.sent.length;
+  assert.equal(await dc.bridge.relayOnce('payment:NAUNGDEMO-1', 'paid', '[Payment NAUNGDEMO-1]'), true);
+  assert.equal(b.sent.length, before + 1, 'it was sent once');
+  assert.equal(await dc.bridge.relayOnce('payment:NAUNGDEMO-1', 'paid', '[Payment NAUNGDEMO-1]'), true);
+  assert.equal(b.sent.length, before + 1, 'the second call does not send again');
+
+  // A message already in the group carrying the marker is found instead of a new one being sent.
+  const fresh = bootedCore({ messages: { 500: { id: 500, fromId: 1, text: 'prefix [Payment NAUNGDEMO-2] rest' } } });
+  await fresh.dc.ensureBoot();
+  fresh.core.rpc.getMessageIds = async () => [500]; // the group already holds the announcement
+  const sentBefore = fresh.sent.length;
+  assert.equal(await fresh.dc.bridge.relayOnce('payment:NAUNGDEMO-2', 'paid', '[Payment NAUNGDEMO-2]'), true);
+  assert.equal(fresh.sent.length, sentBefore, 'nothing new was sent');
+});
+
+test('the original messages are resent for the keys that have them, and refused for the ones that do not', async () => {
+  const b = bootedCore({ contacts: { 2: { displayName: 'Ann', address: 'ann@example.test' } } });
+  const { dc } = b;
+  await dc.ensureBoot();
+  let resent = null;
+  b.core.rpc.resendMessages = async (accountId, ids) => { resent = { accountId, ids }; };
+  await dc.bridge.relayOnce('payment:NAUNGDEMO-1', 'paid', '[Payment NAUNGDEMO-1]');
+  assert.equal(await dc.bridge.resendOriginals(['payment:NAUNGDEMO-1']), true);
+  assert.deepEqual(resent.ids, [7]);
+  assert.equal(await dc.bridge.resendOriginals(['payment:unknown']), false);
+});
+
+test('the public history goes to a newcomer who is in the audience and to nobody else', async () => {
+  const b = bootedCore({ contacts: { 2: { displayName: 'Ann', address: 'ann@example.test' } } });
+  const { dc } = b;
+  await dc.ensureBoot();
+  const before = b.sent.length;
+  assert.equal(await dc.bridge.sendPublicHistoryToNewcomer(2, 'the old messages'), true);
+  assert.equal(b.sent.at(-1).text, 'the old messages');
+  assert.equal(b.sent.length, before + 1);
+  assert.equal(await dc.bridge.sendPublicHistoryToNewcomer(99, 'the old messages'), false, 'not in the audience');
+});
+
+test('a web message reaches the group, and a failure is reported as a failure', async () => {
+  const b = bootedCore({ contacts: { 2: { displayName: 'Ann', address: 'ann@example.test' } } });
+  const { dc } = b;
+  await dc.ensureBoot();
+  assert.equal(await dc.bridge.relayToGroup('[visitor] hello'), true);
+  assert.equal(b.sent.at(-1).text, '[visitor] hello');
+  b.core.rpc.miscSendTextMessage = async () => { throw new Error('core is down'); };
+  assert.equal(await dc.bridge.relayToGroup('[visitor] hello again'), false);
+});
