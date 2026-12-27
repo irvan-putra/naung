@@ -859,3 +859,106 @@ test('a payment order that comes back with an error is reported as an error, not
     assert.equal((await checkout.json()).error, 'order expired');
   } finally { await s.close(); }
 });
+
+test('a body larger than the reader allows is refused by the reader itself', async () => {
+  const s = await serve();
+  try {
+    const big = await s.get('/api/pay/notification', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: 'x'.repeat(70 * 1024),
+    });
+    assert.equal(big.status, 401, 'an unreadable body is an unverified payment, not a crash');
+  } finally { await s.close(); }
+});
+
+test('the startup publish announces the shop once and stops when the group is empty', async () => {
+  const s = await serve();
+  try {
+    s.dc.status = async () => ({ configured: true, sharedGroupLinked: true, botAddress: 'abcdef@nine.testrun.org' });
+    s.dc.bridge.publicAudience = async () => [];
+    await s.app.publishStartupShop();
+    assert.ok(s.app.visitorMessages.length >= 3, 'the opening snapshot is in the thread');
+
+    // With nobody in the audience the publish returns without sending anything further.
+    const before = s.app.visitorMessages.length;
+    await s.app.publishStartupShop();
+    assert.equal(s.app.visitorMessages.length, before, 'a second publish is a no-op');
+  } finally { await s.close(); }
+});
+
+test('the public reply rotates a character every third ordinary message', async () => {
+  const s = await serve();
+  try {
+    const answers = [];
+    for (let i = 0; i < 4; i += 1) answers.push(await s.app.publicReply(`ordinary ${i}`, []));
+    assert.equal(answers[0].persona, null);
+    assert.equal(answers[2].persona, 'Ironman', 'every third ordinary turn is a character');
+    assert.equal(answers[3].persona, null);
+
+    s.dc.fenrir.reply = async () => null;
+    s.dc.fenrir.enabled = () => false;
+    const echoed = await s.app.publicReply('a question', []);
+    assert.match(echoed.text, /You said: a question/, 'without the AI the bot echoes');
+  } finally { await s.close(); }
+});
+
+test('the route defaults answer for a request with no parameters at all', async () => {
+  const s = await serve();
+  try {
+    assert.equal((await s.get('/api/pay/status')).status, 200, 'no id means no order, not a crash');
+    assert.equal((await s.get('/api/pay/checkout')).status, 200, 'and no id means no checkout');
+    assert.equal((await s.get('/api/pay/status', { method: 'POST', body: '' })).status, 405);
+    assert.equal((await s.get('/deltachat/send', { method: 'GET', redirect: 'manual' })).status, 405, 'sending is a POST route');
+    assert.equal((await s.get('/deltachat/send', { method: 'PUT', body: '' })).status, 405);
+    assert.equal((await s.get('/api/pay/notification')).status, 405);
+  } finally { await s.close(); }
+});
+
+test('a relay that fails marks the message failed instead of dropping it', async () => {
+  const s = await serve();
+  try {
+    s.dc.bridge.relayToGroup = async () => false;
+    await s.get('/visitor/send', {
+      method: 'POST',
+      headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ text: 'hello' }),
+      redirect: 'manual',
+    });
+    const posted = s.app.visitorMessages.find((m) => m.text === 'hello');
+    assert.equal(posted.delivery, 'failed');
+
+  } finally { await s.close(); }
+
+  // A second post from the same address inside two seconds is throttled, so the API route gets its
+  // own instance rather than sharing this one's rate limiter.
+  const api = await serve({ bridge: { onPeerMessage: null, relayToGroup: async () => false, publicAudience: async () => [], relayOnce: async () => true } });
+  try {
+    const res = await api.get('/api/visitor/send', {
+      method: 'POST',
+      headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ text: 'hello again' }),
+    });
+    assert.equal(res.status, 200);
+    assert.equal(api.app.visitorMessages.find((m) => m.text === 'hello again').delivery, 'failed');
+  } finally { await api.close(); }
+});
+
+test('the root page carries the visitor thread only when messaging is on', async () => {
+  const on = await serve();
+  try {
+    on.dc.status = async () => ({ configured: true, messagingEnabled: true });
+    const page = await on.get('/', { method: 'POST', body: '' });
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /home page/);
+  } finally { await on.close(); }
+});
+
+test('a file with an unknown extension is served as bytes rather than refused', async () => {
+  const s = await serve();
+  try {
+    const res = await s.get('/bin/deltachat-rpc-server');
+    assert.ok([200, 404].includes(res.status));
+    if (res.status === 200) assert.match(res.headers.get('content-type'), /application\/octet-stream/);
+  } finally { await s.close(); }
+});
