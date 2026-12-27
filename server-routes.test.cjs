@@ -1279,3 +1279,39 @@ test('each api group answers a preflight for the allowed origin and refuses a fo
     }
   } finally { await s.close(); }
 });
+test('a deltachat send with no chat and no back link still lands somewhere sensible', async () => {
+  const sent = [];
+  const s = await serve({ sendText: async (chat, text) => { sent.push([chat, text]); return { ok: true, msgId: 5 }; } },
+    { env: { DC_DEMO_PUBLIC: '1' } });
+  try {
+    const res = await s.get('/deltachat/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({}),
+      redirect: 'manual',
+    });
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get('location'), '/deltachat/chat?id=0');
+    assert.deepEqual(sent, [[0, '']]);
+  } finally { await s.close(); }
+});
+test('a send with no form body and no content type is refused rather than guessed at', async () => {
+  const s = await serve();
+  try {
+    const noType = await s.get('/api/visitor/send', { method: 'POST', headers: { origin: allowedOrigin }, body: '' });
+    assert.equal(noType.status, 415);
+    const noText = await s.get('/api/visitor/send', {
+      method: 'POST',
+      headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: '',
+    });
+    assert.equal(noText.status, 400);
+    const form = await s.get('/visitor/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: '',
+      redirect: 'manual',
+    });
+    assert.equal(form.status, 303, 'an empty form post still returns to the thread');
+  } finally { await s.close(); }
+});

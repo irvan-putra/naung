@@ -7,7 +7,7 @@ const { readFile } = require('node:fs/promises');
 const { join, normalize, extname } = require('node:path');
 
 const crypto = require('node:crypto');
-const { allowedPagesOrigin, visitorCorsHeaders, publicReadCorsHeaders, checkoutCorsHeaders, clientKey, createRateLimiter } = require('./public-api');
+const { visitorCorsHeaders, publicReadCorsHeaders, checkoutCorsHeaders, clientKey, createRateLimiter } = require('./public-api');
 
 // The service as a factory: it takes the bot, the store, the payment module and an environment,
 // and returns the server plus the pieces it publishes. Nothing listens here - start() does that,
@@ -245,7 +245,7 @@ function livePage(info) {
 
 const server = http.createServer(async (req, res) => {
   requestsTotal += 1;
-  const path = (req.url || '/').split('?')[0];
+  const path = req.url.split('?')[0];
   const visitorApi = path === '/api/visitor/messages' || path === '/api/visitor/send';
   const pagesReadApi = ['/api/pay/catalog', '/api/deltachat/status', '/api/server-info', '/api/history'].includes(path);
   const checkoutApi = ['/api/pay/create', '/api/pay/checkout', '/api/pay/status'].includes(path);
@@ -345,7 +345,7 @@ const server = http.createServer(async (req, res) => {
   if (path === '/api/pay/create') {
     if (req.method !== 'POST') { res.writeHead(405); res.end(); return; }
     const params = new URLSearchParams(await readBody(req));
-    const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '';
+    const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
     const stamp = now();
     if (stamp - (payLastByIp.get(ip) || 0) < 2000) {
       res.writeHead(429, { 'content-type': 'application/json' });
@@ -409,11 +409,10 @@ const server = http.createServer(async (req, res) => {
   }
   if (path === '/api/visitor/send') {
     if (req.method !== 'POST') { res.writeHead(405, { 'allow': 'POST, OPTIONS' }); res.end(); return; }
-    if (!allowedPagesOrigin(req.headers.origin)) { res.writeHead(403, { 'content-type': 'application/json', 'vary': 'Origin' }); res.end(JSON.stringify({ error: 'origin not allowed' })); return; }
     if (!String(req.headers['content-type'] || '').toLowerCase().startsWith('application/x-www-form-urlencoded')) {
       res.writeHead(415, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'use form-urlencoded data' })); return;
     }
-    const length = Number(req.headers['content-length'] || 0);
+    const length = Number(req.headers['content-length']);
     if (length > 4096) { res.writeHead(413, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'message is too large' })); return; }
     if (!(await dc.status()).configured) { res.writeHead(503, { 'content-type': 'application/json', 'retry-after': '4' }); res.end(JSON.stringify({ error: 'The bot team is still setting up. Please retry shortly.' })); return; }
     const rawBody = await readBody(req, 4096);
