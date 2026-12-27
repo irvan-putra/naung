@@ -51,7 +51,7 @@ async function serve(overrides = {}, options = {}) {
   const store = options.store || { enabled: false, get: (key, fallback) => fallback, set: () => {} };
   const app = createServer({
     dc, pay, store,
-    env: { PORT: '0' },
+    env: { PORT: '0', ...(options.env || {}) },
     now: () => (clock += 5000),
     setInterval: options.setInterval || (() => ({ unref() {} })),
     bootstrap: false,
@@ -1094,5 +1094,54 @@ test('a group relay that throws is reported as a failed delivery on both visitor
       redirect: 'manual',
     });
     assert.equal(form.status, 303);
+  } finally { await s.close(); }
+});
+test('every third ordinary turn hands the reply to a character in turn', async () => {
+  const personas = [];
+  const s = await serve({
+    fenrir: { enabled: () => true, personaFor: () => null, reply: async (text, hist, persona) => { personas.push(persona); return 'ok'; } },
+  }, { env: { NAUNG_TRUST_PROXY_XFF: 'true' } });
+  try {
+    for (let n = 0; n < 4; n += 1) {
+      const res = await s.get('/api/visitor/send', {
+        method: 'POST',
+        headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-for': '198.51.100.' + n },
+        body: new URLSearchParams({ text: 'ordinary message ' + n }),
+        headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-for': '198.51.100.' + n },
+      });
+      assert.equal(res.status, 200, 'message ' + n);
+    }
+    assert.ok(personas.some((p) => p === 'Ironman' || p === 'Deadpool'), 'a character takes every third turn');
+    assert.ok(personas.some((p) => p === null), 'the bot itself answers the others');
+  } finally { await s.close(); }
+});
+
+test('the deltachat chat and send routes take their parameters and refuse an unsafe back link', async () => {
+  const sent = [];
+  const s = await serve({ sendText: async (chat, text) => { sent.push([chat, text]); return { ok: true, msgId: 5 }; } },
+    { env: { DC_DEMO_PUBLIC: '1' } });
+  try {
+    // A GET on this path is redirected to the Pages site before the handler, so the handler is
+    // reached the only way it can be: a POST.
+    const badId = await s.get('/deltachat/chat?id=notanumber', { method: 'POST', redirect: 'manual' });
+    assert.equal(badId.status, 200, 'an unparseable id reads chat 0 instead of crashing');
+    const listed = await s.get('/deltachat/chats', { method: 'POST', redirect: 'manual' });
+    assert.equal(listed.status, 200);
+    const unsafe = await s.get('/deltachat/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ chat: '42', text: 'hi', back: '//evil.test' }),
+      redirect: 'manual',
+    });
+    assert.equal(unsafe.status, 303);
+    assert.equal(unsafe.headers.get('location'), '/deltachat/chat?id=42');
+    assert.deepEqual(sent, [[42, 'hi']]);
+    const safe = await s.get('/deltachat/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ chat: '42', text: 'hi', back: '/deltachat/chats' }),
+      redirect: 'manual',
+    });
+    assert.equal(safe.headers.get('location'), '/deltachat/chats');
   } finally { await s.close(); }
 });
