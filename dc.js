@@ -11,10 +11,18 @@ const { jakartaTime, cleanReply, historyTurns } = require('./chat-identity');
 // are never served publicly: the chats/read/send web routes stay disabled
 // unless the operator sets DC_DEMO_PASSWORD (HTTP Basic gate, constant-time
 // compare, Node stdlib only).
-const { existsSync } = require('node:fs');
 const { join, resolve, isAbsolute, sep } = require('node:path');
-const { spawn } = require('node:child_process');
-const store = require('./state-store');
+
+// Everything below runs against one instance, so the client a function reaches is the one that
+// instance was created with. There is no second path to it: the service uses the singleton at the
+// bottom of this file, and a test passes its own store and client to createDc.
+function createDc(deps = {}) {
+  const store = deps.store || require('./state-store');
+  const spawn = deps.spawn || require('node:child_process').spawn;
+  const existsSync = deps.existsSync || require('node:fs').existsSync;
+  const env = deps.env || process.env;
+  const proc = deps.process || process;
+  const importRpcServer = deps.importRpcServer || (() => import('@deltachat/stdio-rpc-server'));
 const savedBridge = store.get('bridge', { groupChatId: 0, groupName: '', announcements: [] });
 
 const state = {
@@ -31,7 +39,7 @@ const state = {
 };
 
 // A dead RPC child must never kill the web process; record and degrade.
-process.on('uncaughtException', (err) => {
+proc.on('uncaughtException', (err) => {
   if (err && (err.code === 'EPIPE' || err.code === 'ECONNRESET' || err.code === 'ERR_IPC_CHANNEL_CLOSED')) {
     state.lastError = `rpc transport lost (${err.code})`;
     return;
@@ -67,13 +75,13 @@ const localBin = join(__dirname, 'bin', 'deltachat-rpc-server');
 let coreSource = 'npm prebuilt (chatmail/core)';
 
 async function selectCoreBinary() {
-  if (!existsSync(localBin) || process.env.DELTA_CHAT_RPC_SERVER) return;
+  if (!existsSync(localBin) || env.DELTA_CHAT_RPC_SERVER) return;
   const bad = await preflightBin(localBin);
   if (bad) {
     state.lastError = `senyap binary failed to start: ${bad}`;
     coreSource = `npm prebuilt fallback (senyap binary failed: ${bad})`;
   } else {
-    process.env.DELTA_CHAT_RPC_SERVER = localBin;
+    env.DELTA_CHAT_RPC_SERVER = localBin;
     coreSource = 'senyap fork (local binary)';
   }
 }
@@ -82,8 +90,8 @@ async function selectCoreBinary() {
 // Loaded lazily in boot() via dynamic import().
 
 const CHATMAIL_NEW_ACCOUNT_QR = 'dcaccount:https://nine.testrun.org/new';
-const DATA_DIR = store.enabled ? join(store.root, 'deltachat') : resolve(process.env.NAUNG_NATIVE_TEST_DIR || '/tmp/deltachat-data');
-if (!isAbsolute(process.env.NAUNG_NATIVE_TEST_DIR || DATA_DIR) || DATA_DIR === '/' || DATA_DIR === __dirname || DATA_DIR.startsWith(__dirname + sep)) throw new Error('Native data directory must be private and outside served files');
+const DATA_DIR = store.enabled ? join(store.root, 'deltachat') : resolve(env.NAUNG_NATIVE_TEST_DIR || '/tmp/deltachat-data');
+if (!isAbsolute(env.NAUNG_NATIVE_TEST_DIR || DATA_DIR) || DATA_DIR === '/' || DATA_DIR === __dirname || DATA_DIR.startsWith(__dirname + sep)) throw new Error('Native data directory must be private and outside served files');
 const { CharacterTeam } = require('./character-team');
 const characters = new CharacterTeam(DATA_DIR);
 
@@ -94,7 +102,7 @@ let bootPromise = null;
 
 async function boot() {
   await selectCoreBinary();
-  const { startDeltaChat } = await import('@deltachat/stdio-rpc-server');
+  const { startDeltaChat } = await importRpcServer();
   const dc = await startDeltaChat(DATA_DIR);
   dcInstance = dc;
   state.coreVersion = (await dc.rpc.getSystemInfo()).deltachat_core_version || 'unknown';
@@ -129,10 +137,10 @@ async function boot() {
 
 let ownerSetupRunning = false;
 async function setupOwner() {
-  if (!process.env.NAUNG_OWNER_CONTACT_INVITE || ownerSetupRunning || state.ownerAutoAdded) return;
+  if (!env.NAUNG_OWNER_CONTACT_INVITE || ownerSetupRunning || state.ownerAutoAdded) return;
   ownerSetupRunning = true;
   try {
-    state.ownerAutoAdded = await require('./owner-group').addConfiguredOwner(dcInstance.rpc, state.accountId, bridge.groupChatId, process.env.NAUNG_OWNER_CONTACT_INVITE);
+    state.ownerAutoAdded = await require('./owner-group').addConfiguredOwner(dcInstance.rpc, state.accountId, bridge.groupChatId, env.NAUNG_OWNER_CONTACT_INVITE);
     state.ownerAutoAddPending = !state.ownerAutoAdded;
   } catch {
     // An offline owner's key exchange must not take the whole demo offline.
@@ -186,10 +194,10 @@ async function publishIdentity() {
 // FENRIR_BASE_URL, callers fall back to plain echo. No key in the repo; the key
 // lives in NEO App env as a secret.
 const fenrir = {
-  key: process.env.FENRIR_API_KEY || '',
-  base: (process.env.FENRIR_BASE_URL || '').replace(/\/+$/, ''),
-  model: process.env.FENRIR_MODEL || 'deepseek/deepseek-v4.1-flash',
-  maxRequests: Number(process.env.FENRIR_MAX_REQUESTS || 200),
+  key: env.FENRIR_API_KEY || '',
+  base: (env.FENRIR_BASE_URL || '').replace(/\/+$/, ''),
+  model: env.FENRIR_MODEL || 'deepseek/deepseek-v4.1-flash',
+  maxRequests: Number(env.FENRIR_MAX_REQUESTS || 200),
   used: 0,
   enabled() { return Boolean(this.key && this.base); },
   // Character bots for the shared room (owner request 12:20): they answer
@@ -475,11 +483,11 @@ async function status() {
     chatCount,
     echoed: state.echoed,
     uptimeSeconds: Math.round((Date.now() - state.startedAt) / 1000),
-    messagingEnabled: Boolean(process.env.DC_DEMO_PASSWORD || process.env.DC_DEMO_PUBLIC),
-    publicMode: Boolean(process.env.DC_DEMO_PUBLIC),
+    messagingEnabled: Boolean(env.DC_DEMO_PASSWORD || env.DC_DEMO_PUBLIC),
+    publicMode: Boolean(env.DC_DEMO_PUBLIC),
     fenrirEnabled: fenrir.enabled(),
     ownerAutoAdded: Boolean(state.ownerAutoAdded),
-    ownerAutoAddPending: Boolean(process.env.NAUNG_OWNER_CONTACT_INVITE && !state.ownerAutoAdded),
+    ownerAutoAddPending: Boolean(env.NAUNG_OWNER_CONTACT_INVITE && !state.ownerAutoAdded),
     charactersReady: characters.ready,
     characters: characters.publicStatus(),
     sharedGroupLinked: Boolean(bridge.groupChatId),
@@ -488,7 +496,7 @@ async function status() {
 }
 
 async function listChats() {
-  if (!process.env.DC_DEMO_PASSWORD && !process.env.DC_DEMO_PUBLIC) {
+  if (!env.DC_DEMO_PASSWORD && !env.DC_DEMO_PUBLIC) {
     return { disabled: 'Messaging is disabled: the operator has not enabled the messaging UI for this demo.' };
   }
   await ensureBoot();
@@ -514,7 +522,7 @@ async function listChats() {
 }
 
 async function readChat(chatId) {
-  if (!process.env.DC_DEMO_PASSWORD && !process.env.DC_DEMO_PUBLIC) {
+  if (!env.DC_DEMO_PASSWORD && !env.DC_DEMO_PUBLIC) {
     return { disabled: 'Messaging is disabled: the operator has not enabled the messaging UI for this demo.' };
   }
   await ensureBoot();
@@ -549,7 +557,7 @@ async function readChat(chatId) {
 }
 
 async function sendText(chatId, text) {
-  if (!process.env.DC_DEMO_PASSWORD && !process.env.DC_DEMO_PUBLIC) {
+  if (!env.DC_DEMO_PASSWORD && !env.DC_DEMO_PUBLIC) {
     return { error: 'Messaging is disabled: the operator has not enabled the messaging UI for this demo.' };
   }
   if (!text || !text.trim()) return { error: 'Message text is empty.' };
@@ -745,5 +753,15 @@ function homePage(s, err, _chatsData, _chatData, visitorData) {
     <p><strong><a href="/pay">Demo store (Midtrans sandbox checkout)</a></strong>: Ironman and Deadpool sell fictional themed wares. No real charges or merchandise; not affiliated with Marvel.</p>`, true);
 }
 
-module.exports = {
-  fenrir, bridge, ensureBoot, status, statusPage, homePage, listChats, chatsPage, readChat, chatPage, sendText, shell };
+  return {
+    fenrir, bridge, state, ensureBoot, status, statusPage, homePage, listChats, chatsPage,
+    readChat, chatPage, sendText, shell, boot, preflightBin, selectCoreBinary, setupOwner,
+    publishIdentity, saveBridge, contactName, onIncoming, scaleQrSvg, esc, publicMessageHtml,
+    selectedAccount,
+  };
+}
+
+// The one place a real client is created: the service requires this module and uses the instance
+// below. Tests call createDc with their own store and client and never touch it.
+const singleton = createDc();
+module.exports = Object.assign({}, singleton, { createDc });
