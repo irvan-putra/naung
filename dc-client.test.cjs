@@ -9,7 +9,7 @@ const { createDc } = require('./dc');
 // functions that used to reach a module-level client can be driven without one. Nothing here
 // touches the singleton the service runs.
 
-function instance({ env = {}, rpc = {}, startFails = false, storeData = {} } = {}) {
+function instance({ env = {}, rpc = {}, startFails = false, storeData = {}, spawn = null, existsSync = () => false } = {}) {
   const saved = {};
   const store = {
     enabled: true,
@@ -26,7 +26,8 @@ function instance({ env = {}, rpc = {}, startFails = false, storeData = {} } = {
   const dcInstance = createDc({
     store,
     env,
-    existsSync: () => false,
+    ...(spawn ? { spawn } : {}),
+    existsSync,
     process: { on() {}, env },
     importRpcServer: async () => {
       if (startFails) throw new Error('core unavailable');
@@ -336,4 +337,61 @@ test('a web message reaches the group, and a failure is reported as a failure', 
   assert.equal(b.sent.at(-1).text, '[visitor] hello');
   b.core.rpc.miscSendTextMessage = async () => { throw new Error('core is down'); };
   assert.equal(await dc.bridge.relayToGroup('[visitor] hello again'), false);
+});
+
+// The core binary: a fake child that can fail, exit or stay up. preflightBin only calls resolve()
+// once, so each of these pins one way the binary can be wrong.
+function fakeSpawn(behaviour) {
+  return () => {
+    if (behaviour === 'throw') throw new Error('spawn EACCES');
+    const listeners = {};
+    const child = {
+      on(event, cb) { (listeners[event] = listeners[event] || []).push(cb); return child; },
+      kill() { child.killed = true; },
+    };
+    setTimeout(() => {
+      if (behaviour === 'error') (listeners.error || []).forEach((cb) => cb({ code: 'ENOENT' }));
+      if (behaviour === 'exit') (listeners.exit || []).forEach((cb) => cb(1));
+    }, 1);
+    return child;
+  };
+}
+
+test('a core binary that cannot be spawned at all is reported, not thrown', async () => {
+  const { dc } = instance({ spawn: fakeSpawn('throw') });
+  assert.match(await dc.preflightBin('/bin/fake'), /EACCES/);
+});
+
+test('a core binary that errors or exits at once is reported with the reason', async () => {
+  const errored = instance({ spawn: fakeSpawn('error') });
+  assert.equal(await errored.dc.preflightBin('/bin/fake'), 'ENOENT');
+  const exited = instance({ spawn: fakeSpawn('exit') });
+  assert.equal(await exited.dc.preflightBin('/bin/fake'), 'exited immediately (code 1)');
+});
+
+test('a core binary that stays up is accepted, and the local fork is preferred over the prebuilt', async () => {
+  const healthy = instance({ spawn: fakeSpawn('idle'), existsSync: () => true, env: {} });
+  assert.equal(await healthy.dc.preflightBin('/bin/fake'), null);
+  await healthy.dc.selectCoreBinary();
+  assert.equal(healthy.dc.state.lastError, null);
+  assert.equal(healthy.dc.coreSource(), 'senyap fork (local binary)');
+});
+
+test('a local fork that will not start falls back to the prebuilt and says why', async () => {
+  const broken = instance({ spawn: fakeSpawn('exit'), existsSync: () => true, env: {} });
+  await broken.dc.selectCoreBinary();
+  assert.match(broken.dc.state.lastError, /senyap binary failed to start: exited immediately/);
+  assert.match(broken.dc.coreSource(), /npm prebuilt fallback/);
+});
+
+test('no local binary, or one already chosen, means no probe at all', async () => {
+  let spawned = 0;
+  const spawn = () => { spawned += 1; throw new Error('should not be called'); };
+  const missing = instance({ spawn, existsSync: () => false, env: {} });
+  await missing.dc.selectCoreBinary();
+  assert.equal(spawned, 0);
+
+  const chosen = instance({ spawn, existsSync: () => true, env: { DELTA_CHAT_RPC_SERVER: '/already/here' } });
+  await chosen.dc.selectCoreBinary();
+  assert.equal(spawned, 0);
 });

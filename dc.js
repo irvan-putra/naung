@@ -760,6 +760,7 @@ function homePage(s, err, _chatsData, _chatData, visitorData) {
   return {
     fenrir, bridge, state, ensureBoot, status, statusPage, homePage, listChats, chatsPage,
     readChat, chatPage, sendText, shell, boot, preflightBin, selectCoreBinary, setupOwner,
+    coreSource: () => coreSource,
     publishIdentity, saveBridge, contactName, onIncoming, scaleQrSvg, esc, publicMessageHtml,
     selectedAccount,
   };
