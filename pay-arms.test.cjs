@@ -591,3 +591,14 @@ test('reconciling does nothing when payments are not configured', async () => {
     assert.equal(await h.pay.reconcilePending(), undefined);
   } finally { h.restore(); }
 });
+test('a notification with no status code and no amount is signed over two empty strings', async () => {
+  const h = load({ fetchImpl: provider() });
+  try {
+    const o = await h.pay.createOrder('stark-holo');
+    const body = { order_id: o.orderId, transaction_status: 'pending' };
+    body.signature_key = crypto.createHash('sha512').update(body.order_id + '' + '' + 'server-key').digest('hex');
+    // The signature verifies over two empty strings, and the order is then refused because a
+    // notification with no amount cannot match what the order is owed.
+    assert.deepEqual(h.pay.handleNotification(body), { ok: false, reason: 'amount mismatch' });
+  } finally { h.restore(); }
+});

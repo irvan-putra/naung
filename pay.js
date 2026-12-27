@@ -358,7 +358,8 @@ async function lookupProvider(orderId) {
     itemName: 'Order details recovered from Midtrans (local record cleared by a server restart)',
     amount: Math.round(Number(data.gross_amount || 0)),
     state: mapProviderStatus(data.transaction_status, data.fraud_status),
-    providerStatus: String(data.transaction_status || ''),
+    // No fallback here on purpose: this object is only built when transaction_status is truthy.
+    providerStatus: String(data.transaction_status),
     updatedAt: Date.now(),
   } : null;
   providerLookups.set(orderId, { at: Date.now(), data: recovered });
