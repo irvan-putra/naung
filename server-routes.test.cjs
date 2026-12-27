@@ -394,3 +394,111 @@ test('a password-gated deltachat route refuses without credentials', async () =>
     assert.equal(allowed.status, 200);
   } finally { await new Promise((r) => app.server.close(r)); }
 });
+
+test('the root page renders, and a failing status still renders a page rather than a 500', async () => {
+  const s = await serve();
+  try {
+    // GET / is redirected to the published site, so the handler is reached with a POST.
+    const page = await s.get('/', { method: 'POST', body: '' });
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-type'), /text\/html/);
+  } finally { await s.close(); }
+
+  const broken = await serve({ status: async () => { throw new Error('core is down'); } });
+  try {
+    const page = await broken.get('/', { method: 'POST', body: '' });
+    assert.equal(page.status, 200, 'a broken core still shows the page, with the error in it');
+    const status = await broken.get('/api/deltachat/status');
+    assert.equal(status.status, 500);
+    assert.match((await status.json()).error, /core is down/);
+  } finally { await broken.close(); }
+});
+
+test('the history endpoints answer with the archive and its cors headers', async () => {
+  const s = await serve();
+  try {
+    const api = await s.get('/api/history');
+    assert.equal(api.status, 200);
+    assert.equal(api.headers.get('cache-control'), 'no-store');
+    const page = await s.get('/history', { redirect: 'manual' });
+    assert.equal(page.status, 301, 'a GET is redirected to the published page');
+    // The HTML branch cannot be reached from outside: GET is redirected before it and any other
+    // method is refused as a read-only path. Asserted as it behaves, not as it reads.
+    assert.equal((await s.get('/history', { method: 'POST', body: '' })).status, 405);
+  } finally { await s.close(); }
+});
+
+test('a second payment attempt inside two seconds is refused with a retry window', async () => {
+  let clock = 0;
+  const app = createServer({
+    dc: {
+      ensureBoot: async () => null,
+      status: async () => ({ configured: true }),
+      chatsPage: () => '', listChats: async () => ({ chats: [] }),
+      bridge: { onPeerMessage: null, relayToGroup: async () => true, publicAudience: async () => [] },
+      fenrir: { enabled: () => false, personaFor: () => null, reply: async () => null },
+    },
+    pay: {
+      payPage: () => '', catalog: () => [], marketCommand: async () => null,
+      createOrder: async (item) => ({ id: 'NAUNGDEMO-1-abcdef', item, token: 'tok', redirectUrl: 'u' }),
+      publicOrder: (o) => ({ id: o.id }), publicCheckoutConfig: () => ({}),
+      checkoutOrder: () => ({}), refreshStatus: async () => null, lookupProvider: async () => null,
+      handleNotification: () => ({ ok: true }), drainPaidEvents: async () => {}, reconcilePending: async () => {},
+    },
+    store: { enabled: false, get: (k, f) => f, set: () => {} },
+    env: { PORT: '0' },
+    now: () => { clock += 1000; return clock; },
+    setInterval: () => ({ unref() {} }),
+    bootstrap: false,
+  });
+  app.start();
+  await once(app.server, 'listening');
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const create = () => fetch(base + '/api/pay/create', {
+    method: 'POST',
+    headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ item: 'stark-lamp' }),
+  });
+  try {
+    assert.equal((await create()).status, 200);
+    const second = await create();
+    assert.equal(second.status, 429);
+    assert.match((await second.json()).error, /slow down/);
+  } finally { await new Promise((r) => app.server.close(r)); }
+});
+
+test('a paid event is announced once, with the payment detail, and not twice', async () => {
+  const events = [{ orderId: 'NAUNGDEMO-1-abcdef', providerStatus: 'settlement', itemName: 'Stark lamp', amount: 25000, stockRemaining: 2 }];
+  let relays = 0;
+  const relayed = new Set();
+  const s = await serve({
+    bridge: {
+      onPeerMessage: null,
+      relayToGroup: async () => true,
+      publicAudience: async () => [],
+      relayOnce: async (key) => { if (relayed.has(key)) return true; relayed.add(key); relays += 1; return true; },
+      sendPublicHistoryToNewcomer: async () => true,
+      replayPublicHistory: async () => true,
+    },
+  });
+  s.pay.drainPaidEvents = async (handler) => { for (const event of events) await handler(event); };
+  try {
+    await s.app.flushPaymentAnnouncements();
+    await s.app.flushPaymentAnnouncements();
+    const announcements = s.app.visitorMessages.filter((m) => /Sandbox payment received/.test(m.text || ''));
+    assert.equal(announcements.length, 1, 'the same order is announced once');
+    assert.match(announcements[0].text, /Rp25\.000/);
+    assert.equal(relays, 1, 'and relayed once');
+  } finally { await s.close(); }
+});
+
+test('a static file is served with its type, and a directory path serves its index', async () => {
+  const s = await serve();
+  try {
+    const html = await s.get('/index.html');
+    assert.equal(html.status, 200);
+    assert.match(html.headers.get('content-type'), /text\/html/);
+    const root = await s.get('//');
+    assert.equal(root.status, 200);
+  } finally { await s.close(); }
+});
