@@ -48,6 +48,7 @@ async function serve(overrides = {}, options = {}) {
     drainPaidEvents: async () => {},
     reconcilePending: async () => {},
   };
+  Object.assign(pay, options.pay || {});
   const store = options.store || { enabled: false, get: (key, fallback) => fallback, set: () => {} };
   const app = createServer({
     dc, pay, store,
@@ -1208,4 +1209,31 @@ test('the json visitor route refuses a foreign origin, a wrong type, an oversize
     });
     assert.equal(coldForm.status, 503);
   } finally { await cold.close(); }
+});
+test('a checkout created from the api carries the pages return flag and the sandbox config', async () => {
+  const calls = [];
+  const s = await serve({}, {
+    pay: { createOrder: async (item, options) => { calls.push([item, options]); return { orderId: 'NAUNGDEMO-1-abcdef', itemId: item || 'none', itemName: 'Lamp', amount: 25000, state: 'awaiting_payment', providerStatus: '', updatedAt: 1, token: 'tok', redirectUrl: 'https://pay.example/1' }; } },
+  });
+  try {
+    const created = await s.get('/api/pay/create', {
+      method: 'POST',
+      headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ item: 'stark-lamp', return: 'pages' }),
+    });
+    assert.equal(created.status, 200);
+    const body = await created.json();
+    assert.equal(body.token, 'tok');
+    assert.equal(body.redirectUrl, 'https://pay.example/1');
+    assert.deepEqual(calls[0], ['stark-lamp', { returnToPages: true }]);
+    const bare = await s.get('/api/pay/create', {
+      method: 'POST',
+      headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-for': '198.51.100.7' },
+      body: new URLSearchParams({}),
+    });
+    assert.equal(bare.status, 200);
+    assert.deepEqual(calls[1], ['', { returnToPages: false }]);
+    const wrongMethod = await s.get('/api/pay/create', { redirect: 'manual' });
+    assert.equal(wrongMethod.status, 405);
+  } finally { await s.close(); }
 });
