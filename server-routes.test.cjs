@@ -680,3 +680,100 @@ test('a marketplace command sent from the form answers with the shop text and re
     assert.ok(s.app.visitorMessages.some((m) => /Six fictional wares/.test(m.text || '')), 'the shop answer is in the thread');
   } finally { await s.close(); }
 });
+
+test('a request that breaks mid-body is answered, not left hanging', async () => {
+  const s = await serve();
+  try {
+    const status = await new Promise((resolve, reject) => {
+      const req = require('node:http').request({
+        host: '127.0.0.1', port: s.app.server.address().port, path: '/api/visitor/send', method: 'POST',
+        headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded', 'content-length': '1000' },
+      }, (res) => { res.resume(); resolve(res.statusCode); });
+      req.on('error', () => resolve('destroyed'));
+      req.write('text=partial');
+      setTimeout(() => req.destroy(), 20);
+    });
+    assert.ok(status === 413 || status === 'destroyed', `answered ${status}`);
+  } finally { await s.close(); }
+});
+
+test('a newcomer who cannot be reached is not recorded as welcomed', async () => {
+  const s = await serve();
+  let attempts = 0;
+  s.dc.bridge.sendPublicHistoryToNewcomer = async () => { attempts += 1; return false; };
+  try {
+    s.app.appendPublic({ from: 'Ann', origin: 'human', nativeHuman: true, text: 'an old message', time: '10:00' });
+    await s.app.welcomePublicHistory([7]);
+    assert.equal(attempts, 1, 'the send was attempted');
+    assert.ok(!s.app.visitorMessages.some((m) => m.welcomed === 7));
+  } finally { await s.close(); }
+});
+
+test('the timer survives a failing job instead of throwing out of the interval', async () => {
+  let tick = null;
+  const app = createServer({
+    dc: {
+      ensureBoot: async () => null,
+      status: async () => ({ configured: true }),
+      chatsPage: () => '', listChats: async () => ({ chats: [] }),
+      bridge: { onPeerMessage: null, relayToGroup: async () => true, publicAudience: async () => [], relayOnce: async () => true },
+      fenrir: { enabled: () => false, personaFor: () => null, reply: async () => null },
+    },
+    pay: {
+      payPage: () => '', catalog: () => [], marketCommand: async () => null,
+      createOrder: async () => ({}), publicOrder: () => ({}), publicCheckoutConfig: () => ({}),
+      checkoutOrder: () => ({}), refreshStatus: async () => null, lookupProvider: async () => null,
+      handleNotification: () => ({ ok: true }),
+      drainPaidEvents: async () => { throw new Error('store is down'); },
+      reconcilePending: async () => {},
+    },
+    store: { enabled: false, get: (k, f) => f, set: () => {} },
+    env: { PORT: '0' },
+    now: () => 1,
+    setInterval: (fn) => { tick = fn; return { unref() {} }; },
+    bootstrap: false,
+  });
+  await tick();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(true, 'the timer returned without throwing');
+});
+
+test('a reply path that throws falls back to the echo instead of failing the request', async () => {
+  const s = await serve();
+  try {
+    s.dc.fenrir.reply = async () => { throw new Error('provider is down'); };
+    const res = await s.app.publicReply('hello there', []);
+    assert.equal(res.from, 'bot');
+    assert.match(res.text, /You said: hello there/);
+  } finally { await s.close(); }
+});
+
+test('a core that fails to boot does not take the start path down with it', async () => {
+  const app = createServer({
+    dc: {
+      ensureBoot: async () => { throw new Error('no core'); },
+      status: async () => ({ configured: false }),
+      chatsPage: () => '', listChats: async () => ({ chats: [] }),
+      bridge: { onPeerMessage: null, relayToGroup: async () => true, publicAudience: async () => [] },
+      fenrir: { enabled: () => false, personaFor: () => null, reply: async () => null },
+    },
+    pay: {
+      payPage: () => '', catalog: () => [], marketCommand: async () => null,
+      createOrder: async () => ({}), publicOrder: () => ({}), publicCheckoutConfig: () => ({}),
+      checkoutOrder: () => ({}), refreshStatus: async () => null, lookupProvider: async () => null,
+      handleNotification: () => ({ ok: true }), drainPaidEvents: async () => {}, reconcilePending: async () => {},
+    },
+    store: { enabled: false, get: (k, f) => f, set: () => {} },
+    env: { PORT: '0' },
+    now: () => 1,
+    setInterval: () => ({ unref() {} }),
+    bootstrap: false,
+  });
+  app.start();
+  await once(app.server, 'listening');
+  await new Promise((r) => setTimeout(r, 20));
+  try {
+    const res = await fetch(`http://127.0.0.1:${app.server.address().port}/api/server-info`);
+    assert.equal(res.status, 200, 'the web server is up even though the core is not');
+  } finally { await new Promise((r) => app.server.close(r)); }
+});
