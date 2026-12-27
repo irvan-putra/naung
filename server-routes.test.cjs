@@ -8,7 +8,7 @@ const { createServer } = require('./server');
 
 const allowedOrigin = 'https://vanipy.com';
 
-async function serve() {
+async function serve(overrides = {}) {
   let clock = 0;
   const dc = {
     ensureBoot: async () => null,
@@ -31,6 +31,7 @@ async function serve() {
       relayOnce: async () => true,
     },
   };
+  Object.assign(dc, overrides);
   const pay = {
     payPage: () => '<html>pay</html>',
     catalog: () => [{ id: 'stark-lamp', name: 'Lamp', price: 25000, stock: 3 }],
@@ -40,8 +41,9 @@ async function serve() {
     publicCheckoutConfig: () => ({ clientKey: 'synthetic' }),
     checkoutOrder: () => ({ id: 'NAUNGDEMO-1-abcdef', item: 'stark-lamp' }),
     refreshStatus: async () => null,
-    lookupProvider: async () => null,
-    handleNotification: () => ({ ok: true }),
+    lookupProvider: async (id) => (id === 'NAUNGDEMO-9-recovered' ? { id, item: 'stark-lamp', providerStatus: 'settlement' } : null),
+    handleNotification: (body) => (body && body.transaction_status === 'settlement' ? { ok: true } : { ok: false, error: 'unverified' }),
+    orders: new Map([['NAUNGDEMO-1-abcdef', { id: 'NAUNGDEMO-1-abcdef', item: 'stark-lamp' }]]),
     drainPaidEvents: async () => {},
     reconcilePending: async () => {},
   };
@@ -73,17 +75,32 @@ test('the server answers on a real socket and reports itself', async () => {
   } finally { await s.close(); }
 });
 
-test('the pages a browser asks for come back as html', async () => {
+test('the public pages redirect to their published home, and the API routes answer here', async () => {
   const s = await serve();
   try {
-    for (const [path, needle] of [['/live', 'live'], ['/history', 'history'], ['/pay', 'pay'], ['/deltachat', 'status'], ['/api/history', 'history']]) {
-      const res = await s.get(path);
-      assert.equal(res.status, 200, path);
-      assert.match(res.headers.get('content-type') || '', /text\/html|application\/json/, path);
-      if (!needle) continue;
+    // These pages live on the Pages site now. The redirect must be asserted with redirect: 'manual',
+    // or fetch follows it to the public internet and the test passes on someone else's server.
+    const redirects = {
+      '/': 'https://vanipy.com/naung/',
+      '/pay': 'https://vanipy.com/naung/#shop-title',
+      '/history': 'https://vanipy.com/naung/#history-title',
+      '/live': 'https://vanipy.com/naung/#server-title',
+      '/deltachat': 'https://vanipy.com/naung/#group-title',
+      '/deltachat/chats': 'https://vanipy.com/naung/#group-title',
+      '/deltachat/chat': 'https://vanipy.com/naung/#group-title',
+    };
+    for (const [path, target] of Object.entries(redirects)) {
+      const res = await s.get(path, { redirect: 'manual' });
+      assert.equal(res.status, 301, path);
+      assert.equal(res.headers.get('location'), target, path);
     }
-    assert.equal((await s.get('/api/deltachat/status')).status, 200);
-    assert.equal((await s.get('/api/pay/catalog')).status, 200);
+    const payWithQuery = await s.get('/pay?order_id=NAUNGDEMO-1-abcdef', { redirect: 'manual' });
+    assert.equal(payWithQuery.status, 301);
+    assert.match(payWithQuery.headers.get('location'), /order_id=NAUNGDEMO-1-abcdef/);
+
+    for (const path of ['/api/server-info', '/api/history', '/api/deltachat/status', '/api/pay/catalog']) {
+      assert.equal((await s.get(path)).status, 200, path);
+    }
   } finally { await s.close(); }
 });
 
@@ -226,4 +243,154 @@ test('an unknown path is a 404', async () => {
   try {
     assert.equal((await s.get('/no-such-page-here')).status, 404);
   } finally { await s.close(); }
+});
+
+test('a known order is refreshed and an unknown one asks the provider before answering', async () => {
+  const s = await serve();
+  try {
+    let refreshed = 0;
+    s.pay.refreshStatus = async () => { refreshed += 1; };
+    const known = await s.get('/api/pay/status?id=NAUNGDEMO-1-abcdef');
+    assert.equal(known.status, 200);
+    assert.equal(refreshed, 1);
+    assert.equal((await known.json()).id, 'NAUNGDEMO-1-abcdef');
+
+    const recovered = await s.get('/api/pay/status?id=NAUNGDEMO-9-recovered');
+    assert.equal(recovered.status, 200);
+    assert.equal((await recovered.json()).providerStatus, 'settlement');
+
+    const unknown = await s.get('/api/pay/status?id=NAUNGDEMO-0-nope');
+    assert.equal(unknown.status, 200);
+    assert.match((await unknown.json()).error, /unknown order/);
+
+    assert.equal((await s.get('/api/pay/status', { method: 'POST', body: '' })).status, 405);
+  } finally { await s.close(); }
+});
+
+test('a payment notification is accepted only when the payment module verifies it', async () => {
+  const s = await serve();
+  try {
+    const good = await s.get('/api/pay/notification', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ transaction_status: 'settlement' }),
+    });
+    assert.equal(good.status, 200);
+    assert.equal((await good.json()).ok, true);
+
+    const bad = await s.get('/api/pay/notification', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ transaction_status: 'pending' }),
+    });
+    assert.equal(bad.status, 401);
+
+    const junk = await s.get('/api/pay/notification', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: 'not json at all',
+    });
+    assert.equal(junk.status, 401, 'unparseable body is an unverified payment, not a crash');
+
+    assert.equal((await s.get('/api/pay/notification')).status, 405);
+  } finally { await s.close(); }
+});
+
+test('the form routes answer with a redirect, and refuse when the bot is still setting up', async () => {
+  const s = await serve();
+  try {
+    const posted = await s.get('/visitor/send', {
+      method: 'POST',
+      headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ text: 'hello' }),
+      redirect: 'manual',
+    });
+    assert.equal(posted.status, 303);
+    assert.equal(posted.headers.get('location'), '/#visitor');
+
+    s.dc.status = async () => ({ configured: false });
+    const notReady = await s.get('/visitor/send', {
+      method: 'POST',
+      headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ text: 'hello' }),
+      redirect: 'manual',
+    });
+    assert.equal(notReady.status, 503);
+    assert.equal(notReady.headers.get('retry-after'), '4');
+  } finally { await s.close(); }
+});
+
+test('the deltachat pages render on a non-GET, and sending redirects or shows the refusal', async () => {
+  const s = await serve();
+  try {
+    // A GET is redirected to the Pages site, so the render path is reached with a POST.
+    const chats = await s.get('/deltachat/chats', { method: 'POST', body: '' });
+    assert.equal(chats.status, 200);
+    assert.match(await chats.text(), /chats/);
+
+    const chat = await s.get('/deltachat/chat?id=42', { method: 'POST', body: '' });
+    assert.equal(chat.status, 200);
+
+    const sent = await s.get('/deltachat/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ chat: '42', text: 'hello', back: '/deltachat/chats' }),
+      redirect: 'manual',
+    });
+    assert.equal(sent.status, 303);
+    assert.equal(sent.headers.get('location'), '/deltachat/chats');
+
+    const offSite = await s.get('/deltachat/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ chat: '42', text: 'hello', back: '//evil.example' }),
+      redirect: 'manual',
+    });
+    assert.equal(offSite.status, 303);
+    assert.equal(offSite.headers.get('location'), '/deltachat/chat?id=42', 'an off-site back link is ignored');
+
+    s.dc.sendText = async () => ({ error: 'That chat is private.' });
+    const failed = await s.get('/deltachat/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ chat: '42', text: 'hello' }),
+      redirect: 'manual',
+    });
+    assert.equal(failed.status, 200, 'a refusal is shown as a page, not a redirect');
+  } finally { await s.close(); }
+
+  const broken = await serve({ listChats: async () => { throw new Error('core is down'); } });
+  try {
+    assert.equal((await broken.get('/deltachat/chats', { method: 'POST', body: '' })).status, 500);
+  } finally { await broken.close(); }
+});
+
+test('a password-gated deltachat route refuses without credentials', async () => {
+  const dc = {
+    ensureBoot: async () => null,
+    status: async () => ({ configured: true }),
+    chatsPage: () => '<html>chats</html>',
+    listChats: async () => ({ chats: [] }),
+    bridge: { onPeerMessage: null, relayToGroup: async () => true, publicAudience: async () => [] },
+    fenrir: { enabled: () => false, personaFor: () => null, reply: async () => null },
+  };
+  const pay = { catalog: () => [], marketCommand: async () => null, drainPaidEvents: async () => {}, reconcilePending: async () => {} };
+  const app = createServer({
+    dc, pay, store: { enabled: false, get: (k, f) => f, set: () => {} },
+    env: { PORT: '0', DC_DEMO_PASSWORD: 'synthetic' },
+    now: () => 1, setInterval: () => ({ unref() {} }), bootstrap: false,
+  });
+  app.start();
+  await once(app.server, 'listening');
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const refused = await fetch(base + '/deltachat/chats', { method: 'POST' });
+    assert.equal(refused.status, 401);
+    assert.match(refused.headers.get('www-authenticate') || '', /Basic realm/);
+    const allowed = await fetch(base + '/deltachat/chats', {
+      method: 'POST',
+      headers: { authorization: 'Basic ' + Buffer.from('any:synthetic').toString('base64') },
+    });
+    assert.equal(allowed.status, 200);
+  } finally { await new Promise((r) => app.server.close(r)); }
 });
