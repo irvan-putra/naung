@@ -357,7 +357,10 @@ test('a saved shop is the one the module opens with', async () => {
       ['NAUNGDEMO-8-abcdef', { orderId: 'NAUNGDEMO-8-abcdef', itemId: 'pool-duck', itemName: 'Duck', amount: 20000, state: 'awaiting_payment', reserved: true, stockApplied: false, token: 't2', redirectUrl: 'https://example.test/pay', providerStatus: 'pending', updatedAt: 2 }],
     ],
     inventory: [['stark-holo', { stock: 3, reserved: 0 }], ['pool-duck', { stock: 2, reserved: 1 }]],
-    paidEvents: [['NAUNGDEMO-7-abcdef', { orderId: 'NAUNGDEMO-7-abcdef', itemName: 'Holo', amount: 25000, stockRemaining: 3, providerStatus: 'settlement', delivered: false }]],
+    paidEvents: [
+      ['NAUNGDEMO-7-abcdef', { orderId: 'NAUNGDEMO-7-abcdef', itemName: 'Holo', amount: 25000, stockRemaining: 3, providerStatus: 'settlement', delivered: false }],
+      ['NAUNGDEMO-8-abcdef', { orderId: 'NAUNGDEMO-8-abcdef', itemName: 'Duck', amount: 20000, stockRemaining: 2, providerStatus: 'settlement', delivered: true }],
+    ],
   };
   const h = loadWithShop(shop);
   try {
@@ -365,8 +368,10 @@ test('a saved shop is the one the module opens with', async () => {
     assert.deepEqual(catalog.map((i) => [i.id, i.stock, i.available]), [['stark-holo', 3, 3], ['pool-duck', 2, 1]]);
     assert.equal(h.pay.orders.get('NAUNGDEMO-7-abcdef').state, 'paid');
     let delivered = 0;
-    await h.pay.drainPaidEvents(async () => { delivered += 1; return true; });
-    assert.equal(delivered, 1, 'the saved paid event is still waiting to be delivered');
+    const announced = [];
+    await h.pay.drainPaidEvents(async (event) => { delivered += 1; announced.push(event.orderId); return true; });
+    assert.equal(delivered, 1, 'only the undelivered saved event is delivered');
+    assert.deepEqual(announced, ['NAUNGDEMO-7-abcdef']);
     await h.pay.drainPaidEvents(async () => { delivered += 1; return true; });
     assert.equal(delivered, 1, 'and is not delivered twice');
   } finally { h.restore(); }
@@ -394,4 +399,53 @@ test('a saved shop that is too large is refused before anything else opens', () 
   assert.match(String(loadWith({ items: manyItems, orders: [], inventory: [], paidEvents: [] }).error), /Invalid saved shop size/);
   const manyOrders = Array.from({ length: 5001 }, (_, n) => ['NAUNGDEMO-' + n + '-abcdef', { orderId: 'NAUNGDEMO-' + n + '-abcdef', itemId: 'stark-holo', state: 'paid' }]);
   assert.match(String(loadWith({ items: [item()], orders: manyOrders, inventory: [['stark-holo', { stock: 5, reserved: 0 }]], paidEvents: [] }).error), /Invalid saved shop size/);
+});
+test('every provider status maps to the state the demo shows', async () => {
+  const h = load({ fetchImpl: provider() });
+  try {
+    const o = await h.pay.createOrder('stark-holo');
+    const cases = [['settlement', 'paid'], ['pending', 'awaiting_payment'], ['deny', 'failed'], ['failure', 'failed'], ['cancel', 'cancelled'], ['expire', 'expired'], ['refund', 'refunded'], ['partial_refund', 'refunded'], ['something-else', 'awaiting_payment']];
+    for (const [status, expected] of cases) {
+      const order = { ...o, orderId: o.orderId + '-' + status, state: 'awaiting_payment', reserved: false, stockApplied: false, itemId: 'stark-holo' };
+      h.pay.orders.set(order.orderId, order);
+      assert.deepEqual(h.pay.handleNotification(signed(order, status)), { ok: true, known: true }, status);
+      assert.equal(h.pay.publicOrder(order).state, expected, status);
+    }
+  } finally { h.restore(); }
+});
+
+test('an order saved mid-creation is repaired on load and gives its unit back', () => {
+  const shop = {
+    items: [item()],
+    orders: [['NAUNGDEMO-5-abcdef', { orderId: 'NAUNGDEMO-5-abcdef', itemId: 'stark-holo', itemName: 'Holo', amount: 25000, state: 'creating_payment', reserved: true, stockApplied: false, token: null, redirectUrl: null, providerStatus: '', updatedAt: 1 }]],
+    inventory: [['stark-holo', { stock: 4, reserved: 1 }]],
+    paidEvents: [],
+  };
+  const h = loadWithShop(shop);
+  try {
+    const order = h.pay.orders.get('NAUNGDEMO-5-abcdef');
+    assert.equal(order.state, 'failed');
+    assert.match(order.providerStatus, /Interrupted before checkout link/);
+    assert.equal(order.reserved, false);
+    assert.equal(h.pay.catalog()[0].available, 4, 'the reservation is released');
+  } finally { h.restore(); }
+});
+
+test('the order limit is enforced in the measured process, not only in a child', () => {
+  const orders = Array.from({ length: 5000 }, (_, n) => { const orderId = 'NAUNGDEMO-' + n + '-abcdef'; return [orderId, { orderId, itemId: 'stark-holo', itemName: 'Holo', amount: 25000, state: 'paid', reserved: false, stockApplied: true, token: 't', redirectUrl: 'https://example.test/pay', providerStatus: 'settlement', updatedAt: 1 }]; });
+  const h = loadWithShop({ items: [item()], orders, inventory: [['stark-holo', { stock: 5, reserved: 0 }]], paidEvents: [] });
+  try {
+    return h.pay.createOrder('stark-holo').then((out) => {
+      assert.match(out.error, /demo order limit reached/);
+    }).finally(() => h.restore());
+  } catch (err) { h.restore(); throw err; }
+});
+
+test('the pay page says checkout is disabled when the keys are missing', () => {
+  const h = load({ vars: { MIDTRANS_SERVER_KEY: undefined, MIDTRANS_CLIENT_KEY: undefined }, fetchImpl: provider() });
+  try {
+    const page = h.pay.payPage((title, body) => title + '|' + body);
+    assert.match(page, /Payments are not configured yet/);
+    assert.doesNotMatch(page, /data-client-key/);
+  } finally { h.restore(); }
 });

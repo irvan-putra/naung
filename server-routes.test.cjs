@@ -1010,6 +1010,9 @@ test('the startup shop publishes once, then only welcomes newcomers', async () =
 test('a startup publish waits for a human audience before relaying anything', async () => {
   const timers = [];
   const relays = [];
+  // welcomedContacts is seeded from this key, so a returning audience with an empty group is the
+  // case where the publish stops without relaying: no arrivals, and nobody left to welcome.
+  const store = { enabled: false, get: (key, fallback) => (key === 'publicHistoryRecipients' ? [9] : fallback), set: () => {} };
   const s = await serve({
     bridge: {
       onPeerMessage: null,
@@ -1019,7 +1022,7 @@ test('a startup publish waits for a human audience before relaying anything', as
       replayPublicHistory: async () => true,
       relayOnce: async (key) => { relays.push(key); return true; },
     },
-  }, { setInterval: (fn) => { timers.push(fn); return { unref() {} }; } });
+  }, { store, setInterval: (fn) => { timers.push(fn); return { unref() {} }; } });
   try {
     await timers[0](); await flush();
     await timers[0](); await flush();
@@ -1300,7 +1303,7 @@ test('a deltachat send with no chat and no back link still lands somewhere sensi
 test('a send with no form body and no content type is refused rather than guessed at', async () => {
   const s = await serve();
   try {
-    const noType = await s.get('/api/visitor/send', { method: 'POST', headers: { origin: allowedOrigin }, body: '' });
+    const noType = await s.get('/api/visitor/send', { method: 'POST', headers: { origin: allowedOrigin } });
     assert.equal(noType.status, 415);
     const noText = await s.get('/api/visitor/send', {
       method: 'POST',
