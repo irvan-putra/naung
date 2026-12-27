@@ -371,3 +371,27 @@ test('a saved shop is the one the module opens with', async () => {
     assert.equal(delivered, 1, 'and is not delivered twice');
   } finally { h.restore(); }
 });
+test('a saved shop that is too large is refused before anything else opens', () => {
+  const loadWith = (shop) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'naung-pay-big-'));
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ version: 1, id: 'big', values: { shop } }));
+    const saved = process.env.NAUNG_DATA_DIR;
+    process.env.NAUNG_DATA_DIR = dir;
+    delete require.cache[require.resolve('./state-store')];
+    try {
+      delete require.cache[require.resolve('./pay')];
+      return { error: null, pay: require('./pay') };
+    } catch (err) {
+      return { error: err, pay: null };
+    } finally {
+      delete require.cache[require.resolve('./pay')];
+      delete require.cache[require.resolve('./state-store')];
+      if (saved === undefined) delete process.env.NAUNG_DATA_DIR;
+      else process.env.NAUNG_DATA_DIR = saved;
+    }
+  };
+  const manyItems = Array.from({ length: 57 }, (_, n) => ({ id: 'item-' + n, name: 'Item ' + n, price: 1000 }));
+  assert.match(String(loadWith({ items: manyItems, orders: [], inventory: [], paidEvents: [] }).error), /Invalid saved shop size/);
+  const manyOrders = Array.from({ length: 5001 }, (_, n) => ['NAUNGDEMO-' + n + '-abcdef', { orderId: 'NAUNGDEMO-' + n + '-abcdef', itemId: 'stark-holo', state: 'paid' }]);
+  assert.match(String(loadWith({ items: [item()], orders: manyOrders, inventory: [['stark-holo', { stock: 5, reserved: 0 }]], paidEvents: [] }).error), /Invalid saved shop size/);
+});

@@ -1078,7 +1078,7 @@ test('a group relay that throws is reported as a failed delivery on both visitor
       replayPublicHistory: async () => true,
       relayOnce: async () => true,
     },
-  });
+  }, { env: { NAUNG_TRUST_PROXY_XFF: 'true' } });
   try {
     const posted = await s.get('/api/visitor/send', {
       method: 'POST',
@@ -1090,11 +1090,13 @@ test('a group relay that throws is reported as a failed delivery on both visitor
     assert.equal(body.messages[0].delivery, 'failed');
     const form = await s.get('/visitor/send', {
       method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-for': '198.51.100.9' },
       body: new URLSearchParams({ text: 'and this one?' }),
       redirect: 'manual',
     });
     assert.equal(form.status, 303);
+    const listed = await (await s.get('/api/visitor/messages')).json();
+    assert.ok(listed.messages.some((m) => m.delivery === 'failed'), 'the form path records the failed delivery too');
   } finally { await s.close(); }
 });
 test('every third ordinary turn hands the reply to a character in turn', async () => {
@@ -1103,7 +1105,7 @@ test('every third ordinary turn hands the reply to a character in turn', async (
     fenrir: { enabled: () => true, personaFor: () => null, reply: async (text, hist, persona) => { personas.push(persona); return 'ok'; } },
   }, { env: { NAUNG_TRUST_PROXY_XFF: 'true' } });
   try {
-    for (let n = 0; n < 4; n += 1) {
+    for (let n = 0; n < 8; n += 1) {
       const res = await s.get('/api/visitor/send', {
         method: 'POST',
         headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-for': '198.51.100.' + n },
@@ -1112,7 +1114,7 @@ test('every third ordinary turn hands the reply to a character in turn', async (
       });
       assert.equal(res.status, 200, 'message ' + n);
     }
-    assert.ok(personas.some((p) => p === 'Ironman' || p === 'Deadpool'), 'a character takes every third turn');
+    assert.ok(personas.includes('Ironman') && personas.includes('Deadpool'), 'both characters take a turn');
     assert.ok(personas.some((p) => p === null), 'the bot itself answers the others');
   } finally { await s.close(); }
 });
