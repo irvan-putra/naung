@@ -156,3 +156,15 @@ test('character transcript labels are stripped, and only the active speaker is t
     assert.match(prompt, /Never output speaker names/);
   }
 }));
+test('a provider answer with no numeric status, and an answer that cleans to nothing', () => withFenrir({}, async (warnings) => {
+  globalThis.fetch = async () => ({ ok: false, json: async () => ({}) });
+  assert.equal(await fenrir.reply('hello', [], null), null);
+  assert.match(warnings[0], /"category":"http_error"/);
+  assert.match(warnings[0], /"status":null/);
+  globalThis.fetch = async () => ({ ok: true, json: async () => { throw new SyntaxError('bad json'); } });
+  assert.equal(await fenrir.reply('hello', [], null), null);
+  assert.match(warnings[1], /"category":"invalid_response"/);
+  assert.match(warnings[1], /"status":null/);
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'Naung: ' } }] }) });
+  assert.equal(await fenrir.reply('hello', [], null), null, 'a reply that is only a label is no reply');
+}));

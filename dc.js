@@ -134,7 +134,7 @@ async function boot() {
     if (!state.invite || !bridge.groupChatId) throw new Error('Public group invite is unavailable');
     await characters.setup(dc, acc.id, state.invite);
     state.configured = true;
-    setupOwner().catch(() => null);
+    setupOwner();
   } finally { state.configuring = false; }
   return dc;
 }
@@ -149,7 +149,9 @@ async function setupOwner() {
   } catch {
     // An offline owner's key exchange must not take the whole demo offline.
     state.ownerAutoAddPending = true;
-    const retry = setTimeout(()=>setupOwner().catch(()=>null), 60000);
+    // setupOwner swallows its own failure (see the test that proves it), so the retry needs no
+    // catch of its own: an unhandled rejection here was never possible.
+    const retry = setTimeout(() => setupOwner(), 60000);
     retry.unref();
   } finally { ownerSetupRunning = false; }
 }

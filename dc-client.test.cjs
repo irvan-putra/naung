@@ -975,3 +975,102 @@ test('the default core importer starts the packaged rpc server offline', async (
   assert.match(String(dc.state.coreVersion), /^v?\d+\.\d+\.\d+/, 'the real core answered with its version');
   assert.equal(dc.coreSource(), 'npm prebuilt (chatmail/core)');
 });
+test('a message with no text is dropped, and a history with a human line is answered', async () => {
+  const b = bootedCore({ messages: {
+    310: { id: 310, fromId: 9 },
+    311: { id: 311, fromId: 9, text: 'hello' },
+    200: { id: 200, fromId: 9, text: 'human line' },
+    101: { id: 101, fromId: 1, text: 'bot line' },
+  } });
+  await b.dc.ensureBoot();
+  const baseline = b.sent.length;
+  await b.dc.onIncoming(1, { msgId: 310, chatId: 900 });
+  assert.equal(b.sent.length, baseline, 'a message with no text is not answered');
+  b.core.rpc.getMessageIds = async () => [200, 101];
+  await b.dc.onIncoming(1, { msgId: 311, chatId: 900 });
+  assert.match(b.sent.at(-1).text, /You said: hello/);
+});
+
+test('an incoming event while the account is still setting up is ignored', async () => {
+  const b = bootedCore({ messages: { 312: { id: 312, fromId: 9, text: 'hi' } } });
+  await b.dc.ensureBoot();
+  b.dc.state.configured = false;
+  const baseline = b.sent.length;
+  await b.dc.onIncoming(1, { msgId: 312, chatId: 900 });
+  assert.equal(b.sent.length, baseline);
+});
+
+test('a relay whose own earlier message has no text is sent fresh', async () => {
+  const b = bootedCore();
+  await b.dc.ensureBoot();
+  b.core.rpc.getMessageIds = async () => [5];
+  b.core.rpc.getMessage = async () => ({ id: 5, fromId: 1 });
+  b.core.rpc.miscSendTextMessage = async () => 9;
+  assert.equal(await b.dc.bridge.relayOnce('k-notext', 'text', 'marker'), true);
+});
+test('an incoming event whose handling rejects is recorded, not thrown at the core', async () => {
+  const b = bootedCore({ messages: { 320: { id: 320, fromId: 9, text: 'hello' } } });
+  await b.dc.ensureBoot();
+  b.core.rpc.getFullChatById = async () => { throw new Error('group gone'); };
+  b.handlers.IncomingMsg(1, { msgId: 320, chatId: 900 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(b.dc.state.lastError, /group gone/);
+});
+
+test('the owner setup swallows its own failure, so the call site needs no catch', async () => {
+  const b = bootedCore({ env: { NAUNG_OWNER_CONTACT_INVITE: 'https://i.delta.chat/#owner' } });
+  await b.dc.ensureBoot();
+  b.core.rpc.getContact = async () => { throw new Error('owner offline'); };
+  await b.dc.setupOwner();
+  assert.equal(b.dc.state.ownerAutoAddPending, true);
+});
+
+test('a failed owner setup is retried a minute later', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ownerGroup = require('./owner-group');
+  const original = ownerGroup.addConfiguredOwner;
+  let attempts = 0;
+  ownerGroup.addConfiguredOwner = async () => { attempts += 1; throw new Error('owner offline'); };
+  try {
+    const b = bootedCore({ env: { NAUNG_OWNER_CONTACT_INVITE: 'https://i.delta.chat/#owner' } });
+    await b.dc.ensureBoot();
+    b.dc.state.ownerAutoAdded = false;
+    await b.dc.setupOwner();
+    const first = attempts;
+    t.mock.timers.tick(60000);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(attempts, first + 1, 'the retry ran a minute later');
+    assert.equal(b.dc.state.ownerAutoAddPending, true);
+    assert.ok(!b.dc.state.ownerAutoAdded, 'the owner was never added');
+  } finally {
+    ownerGroup.addConfiguredOwner = original;
+  }
+});
+
+test('an account whose transport lookup fails publishes no address', async () => {
+  const b = bootedCore();
+  b.core.rpc.listTransports = async () => { throw new Error('rpc down'); };
+  await assert.rejects(() => b.dc.ensureBoot(), /Public group invite is unavailable/);
+  assert.equal(b.dc.state.addr, null);
+});
+
+test('a group message whose web-thread hand-off throws still counts as seen', async () => {
+  const b = bootedCore({ messages: { 321: { id: 321, fromId: 9, text: 'room hello' } } });
+  await b.dc.ensureBoot();
+  const before = b.dc.state.echoed;
+  b.dc.bridge.onPeerMessage = () => Promise.reject(new Error('thread down'));
+  await b.dc.onIncoming(1, { msgId: 321, chatId: b.dc.bridge.groupChatId });
+  assert.equal(b.dc.state.echoed, before + 1);
+});
+
+test('a chat list whose item lookup fails is empty, and a read whose lookups fail still lists the message', async () => {
+  const b = bootedCore();
+  await b.dc.ensureBoot();
+  b.core.rpc.getChatlistItemsByEntries = async () => { throw new Error('rpc down'); };
+  assert.deepEqual(await b.dc.listChats(), { chats: [] });
+  b.core.rpc.getMessage = async () => { throw new Error('rpc down'); };
+  assert.deepEqual((await b.dc.readChat(42)).messages, []);
+  b.core.rpc.getMessage = async (accountId, id) => ({ id, fromId: 9, text: 'hi' });
+  b.core.rpc.getContact = async () => { throw new Error('rpc down'); };
+  assert.equal((await b.dc.readChat(42)).messages[0].from, '#9');
+});
