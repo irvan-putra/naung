@@ -126,3 +126,32 @@ test('the character team refuses an invalid state file and a missing character a
   };
   await assert.rejects(() => fresh.setup({ rpc }, 1, 'invite'), /Character account was not created/);
 });
+
+test('the character team waits for the group join instead of assuming it', async () => {
+  const team = new CharacterTeam(fs.mkdtempSync(path.join(os.tmpdir(), 'naung-team-')));
+  let lookups = 0;
+  const accounts = [{ id: 1 }];
+  const rpc = {
+    getAllAccounts: async () => accounts.map((a) => ({ id: a.id })),
+    addAccount: async () => { accounts.push({ id: accounts.length + 1 }); return accounts.at(-1).id; },
+    batchSetConfig: async () => null,
+    isConfigured: async () => true,
+    setConfigFromQr: async () => null,
+    listTransports: async () => [{ addr: 'x@nine.testrun.org' }],
+    startIoForAllAccounts: async () => null,
+    secureJoin: async () => 500,
+    getFullChatById: async () => {
+      lookups += 1;
+      return lookups < 3 ? { chatType: 'Contact', canSend: false } : { chatType: 'Group', canSend: true };
+    },
+  };
+  await team.setup({ rpc }, 1, 'invite');
+  assert.equal(team.ready, true);
+  assert.ok(lookups >= 3, 'it polled until the group could be sent to');
+  assert.equal(team.publicStatus().length, 2);
+  assert.equal(team.ownsAddress('x@nine.testrun.org'), true);
+  assert.equal(team.ownsAddress('someone@else.test'), false);
+  assert.equal(team.forAccount(2).name, 'Ironman');
+  assert.equal(team.forAccount(3).name, 'Deadpool');
+  assert.equal(team.forAccount(999), null);
+});

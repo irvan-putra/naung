@@ -484,3 +484,21 @@ test('the owner is added when their invite is configured, and a failure is retri
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(withoutOwner.dc.state.ownerAutoAddPending, undefined, 'no invite configured means no owner path at all');
 });
+
+test('a lost rpc transport is recorded, and any other crash is rethrown', async () => {
+  let handler = null;
+  const saved = [];
+  const dcInstance = createDc({
+    store: { enabled: false, get: (k, f) => f, set: () => {} },
+    env: {},
+    existsSync: () => false,
+    process: { on(event, cb) { if (event === 'uncaughtException') handler = cb; }, env: {} },
+    importRpcServer: async () => ({ startDeltaChat: async () => ({ rpc: {}, on() {}, close() {} }) }),
+  });
+  assert.equal(typeof handler, 'function', 'the handler is registered at construction');
+  for (const code of ['EPIPE', 'ECONNRESET', 'ERR_IPC_CHANNEL_CLOSED']) {
+    handler({ code });
+    assert.equal(dcInstance.state.lastError, `rpc transport lost (${code})`);
+  }
+  assert.throws(() => handler(new Error('something else')), /something else/);
+});
