@@ -29,6 +29,21 @@ function reload(vars = {}) {
 
 const configured = () => reload({ MIDTRANS_SERVER_KEY: 'server-key', MIDTRANS_CLIENT_KEY: 'client-key' });
 
+test('the payment module only ever talks to the sandbox, whatever the environment says', () => {
+  // PROD was a constant false with both sides written out, so the production URLs could never be
+  // reached and were deleted. This test is the proof that stays: no environment variable moves the
+  // module off the sandbox.
+  const prodish = reload({
+    MIDTRANS_IS_PRODUCTION: 'true', MIDTRANS_PRODUCTION: 'true', NODE_ENV: 'production',
+    MIDTRANS_SERVER_KEY: 'server-key', MIDTRANS_CLIENT_KEY: 'client-key',
+  });
+  assert.equal(prodish.SNAP_JS, 'https://app.sandbox.midtrans.com/snap/snap.js');
+  let body = null;
+  prodish.payPage((title, b) => { body = b; return b; });
+  assert.match(body, /app\.sandbox\.midtrans\.com/);
+  assert.doesNotMatch(body, /app\.midtrans\.com/);
+});
+
 test('an order is refused for an unknown item, an unconfigured shop and a sold-out one', async () => {
   const unconfigured = reload({ MIDTRANS_SERVER_KEY: undefined, MIDTRANS_CLIENT_KEY: undefined });
   assert.deepEqual(await unconfigured.createOrder('stark-holo'), { error: 'payments not configured' });

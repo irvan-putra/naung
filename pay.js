@@ -8,9 +8,11 @@ const storedShop = store.get('shop', null);
 
 const SERVER_KEY = process.env.MIDTRANS_SERVER_KEY || '';
 const CLIENT_KEY = process.env.MIDTRANS_CLIENT_KEY || '';
-const PROD = false; // This deployment is sandbox-only, regardless of env drift.
-const SNAP_BASE = PROD ? 'https://app.midtrans.com' : 'https://app.sandbox.midtrans.com';
-const CORE_BASE = PROD ? 'https://api.midtrans.com' : 'https://api.sandbox.midtrans.com';
+// Sandbox only, regardless of env drift: the production URLs that used to sit behind a constant
+// false could never be reached, so they are gone. The test 'the payment module only ever talks to
+// the sandbox' is what keeps it that way.
+const SNAP_BASE = 'https://app.sandbox.midtrans.com';
+const CORE_BASE = 'https://api.sandbox.midtrans.com';
 const SNAP_JS = `${SNAP_BASE}/snap/snap.js`;
 const PUBLIC_BASE = (process.env.PUBLIC_BASE_URL || 'https://irvan.app.neoapp.id').replace(/\/+$/, '');
 
