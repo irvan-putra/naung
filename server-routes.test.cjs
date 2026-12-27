@@ -777,3 +777,35 @@ test('a core that fails to boot does not take the start path down with it', asyn
     assert.equal(res.status, 200, 'the web server is up even though the core is not');
   } finally { await new Promise((r) => app.server.close(r)); }
 });
+
+test('the timer survives a failing startup publish as well', async () => {
+  let tick = null;
+  const app = createServer({
+    dc: {
+      ensureBoot: async () => null,
+      status: async () => ({ configured: true, sharedGroupLinked: true, botAddress: 'abcdef@example.test' }),
+      chatsPage: () => '', listChats: async () => ({ chats: [] }),
+      bridge: {
+        onPeerMessage: null,
+        relayToGroup: async () => true,
+        publicAudience: async () => { throw new Error('core is down'); },
+        relayOnce: async () => true,
+      },
+      fenrir: { enabled: () => false, personaFor: () => null, reply: async () => null },
+    },
+    pay: {
+      payPage: () => '', catalog: () => [], marketCommand: async () => null,
+      createOrder: async () => ({}), publicOrder: () => ({}), publicCheckoutConfig: () => ({}),
+      checkoutOrder: () => ({}), refreshStatus: async () => null, lookupProvider: async () => null,
+      handleNotification: () => ({ ok: true }), drainPaidEvents: async () => {}, reconcilePending: async () => {},
+    },
+    store: { enabled: false, get: (k, f) => f, set: () => {} },
+    env: { PORT: '0' },
+    now: () => 1,
+    setInterval: (fn) => { tick = fn; return { unref() {} }; },
+    bootstrap: false,
+  });
+  await tick();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(true, 'the timer returned without throwing');
+});
