@@ -1145,3 +1145,67 @@ test('the deltachat chat and send routes take their parameters and refuse an uns
     assert.equal(safe.headers.get('location'), '/deltachat/chats');
   } finally { await s.close(); }
 });
+test('a second startup publish that overlaps the first does nothing', async () => {
+  const timers = [];
+  const relays = [];
+  const s = await serve({
+    bridge: {
+      onPeerMessage: null,
+      relayToGroup: async () => true,
+      publicAudience: async () => [2],
+      sendPublicHistoryToNewcomer: async () => true,
+      replayPublicHistory: async () => true,
+      relayOnce: async (key) => { relays.push(key); return true; },
+    },
+  }, { setInterval: (fn) => { timers.push(fn); return { unref() {} }; } });
+  try {
+    timers[0]();
+    timers[0]();
+    await flush(8);
+    assert.equal(relays.length, 3, 'the overlapping publish did not relay a second set');
+  } finally { await s.close(); }
+});
+test('the visitor routes refuse the wrong method outright', async () => {
+  const s = await serve();
+  try {
+    const read = await s.get('/api/visitor/messages', {
+      method: 'POST',
+      headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ text: 'hi' }),
+    });
+    assert.equal(read.status, 405);
+    assert.equal(read.headers.get('allow'), 'GET, OPTIONS');
+    const form = await s.get('/visitor/send', { redirect: 'manual' });
+    assert.equal(form.status, 405);
+  } finally { await s.close(); }
+});
+test('the json visitor route refuses a foreign origin, a wrong type, an oversized body, a cold core and empty text', async () => {
+  const s = await serve();
+  try {
+    const base = { method: 'POST', headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded' } };
+    const foreign = await s.get('/api/visitor/send', { ...base, headers: { ...base.headers, origin: 'https://evil.test' }, body: new URLSearchParams({ text: 'hi' }) });
+    assert.equal(foreign.status, 403);
+    const wrongType = await s.get('/api/visitor/send', { ...base, headers: { ...base.headers, 'content-type': 'application/json' }, body: '{}' });
+    assert.equal(wrongType.status, 415);
+    const huge = await s.get('/api/visitor/send', { ...base, body: new URLSearchParams({ text: 'x'.repeat(5000) }) });
+    assert.equal(huge.status, 413);
+    const empty = await s.get('/api/visitor/send', { ...base, body: new URLSearchParams({ text: '   ' }) });
+    assert.equal(empty.status, 400);
+  } finally { await s.close(); }
+  const cold = await serve({ status: async () => ({ configured: false, sharedGroupLinked: false }) });
+  try {
+    const coldJson = await cold.get('/api/visitor/send', {
+      method: 'POST',
+      headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ text: 'hi' }),
+    });
+    assert.equal(coldJson.status, 503);
+    const coldForm = await cold.get('/visitor/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ text: 'hi' }),
+      redirect: 'manual',
+    });
+    assert.equal(coldForm.status, 503);
+  } finally { await cold.close(); }
+});
