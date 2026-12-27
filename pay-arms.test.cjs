@@ -327,3 +327,47 @@ test('a session at the order limit refuses another checkout', () => {
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /demo order limit reached/);
 });
+// The saved-shop branch of the module's own initialisation only runs in a process that loads pay
+// with a private data directory already holding a shop, so it needs its own load rather than a
+// child process: a child's coverage is not the suite's coverage.
+function loadWithShop(shop) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'naung-pay-shop-'));
+  fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ version: 1, id: 'saved', values: { shop } }));
+  const savedDir = process.env.NAUNG_DATA_DIR;
+  process.env.NAUNG_DATA_DIR = dir;
+  delete require.cache[require.resolve('./state-store')];
+  const h = load({ fetchImpl: provider() });
+  return {
+    pay: h.pay,
+    dir,
+    restore() {
+      h.restore();
+      delete require.cache[require.resolve('./state-store')];
+      if (savedDir === undefined) delete process.env.NAUNG_DATA_DIR;
+      else process.env.NAUNG_DATA_DIR = savedDir;
+    },
+  };
+}
+
+test('a saved shop is the one the module opens with', async () => {
+  const shop = {
+    items: [item({ id: 'stark-holo', name: 'Holo', price: 25000 }), item({ id: 'pool-duck', seller: 'Deadpool', name: 'Duck', price: 20000 })],
+    orders: [
+      ['NAUNGDEMO-7-abcdef', { orderId: 'NAUNGDEMO-7-abcdef', itemId: 'stark-holo', itemName: 'Holo', amount: 25000, state: 'paid', reserved: false, stockApplied: true, token: 't', redirectUrl: 'https://example.test/pay', providerStatus: 'settlement', updatedAt: 1 }],
+      ['NAUNGDEMO-8-abcdef', { orderId: 'NAUNGDEMO-8-abcdef', itemId: 'pool-duck', itemName: 'Duck', amount: 20000, state: 'awaiting_payment', reserved: true, stockApplied: false, token: 't2', redirectUrl: 'https://example.test/pay', providerStatus: 'pending', updatedAt: 2 }],
+    ],
+    inventory: [['stark-holo', { stock: 3, reserved: 0 }], ['pool-duck', { stock: 2, reserved: 1 }]],
+    paidEvents: [['NAUNGDEMO-7-abcdef', { orderId: 'NAUNGDEMO-7-abcdef', itemName: 'Holo', amount: 25000, stockRemaining: 3, providerStatus: 'settlement', delivered: false }]],
+  };
+  const h = loadWithShop(shop);
+  try {
+    const catalog = h.pay.catalog();
+    assert.deepEqual(catalog.map((i) => [i.id, i.stock, i.available]), [['stark-holo', 3, 3], ['pool-duck', 2, 1]]);
+    assert.equal(h.pay.orders.get('NAUNGDEMO-7-abcdef').state, 'paid');
+    let delivered = 0;
+    await h.pay.drainPaidEvents(async () => { delivered += 1; return true; });
+    assert.equal(delivered, 1, 'the saved paid event is still waiting to be delivered');
+    await h.pay.drainPaidEvents(async () => { delivered += 1; return true; });
+    assert.equal(delivered, 1, 'and is not delivered twice');
+  } finally { h.restore(); }
+});
