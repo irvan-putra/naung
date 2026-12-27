@@ -602,3 +602,21 @@ test('a notification with no status code and no amount is signed over two empty 
     assert.deepEqual(h.pay.handleNotification(body), { ok: false, reason: 'amount mismatch' });
   } finally { h.restore(); }
 });
+test('a recovered lookup the provider answers with an error is cached as no answer', async () => {
+  let reads = 0;
+  const h = load({ fetchImpl: provider({ status: () => { reads += 1; return new Response('nope', { status: 500 }); } }) });
+  try {
+    assert.equal(await h.pay.lookupProvider('NAUNGDEMO-3-abcdef'), null);
+    assert.equal(await h.pay.lookupProvider('NAUNGDEMO-3-abcdef'), null);
+    assert.equal(reads, 1, 'the miss is cached too, so a polled link does not hit the provider each time');
+  } finally { h.restore(); }
+});
+test('a correctly signed notification for an order this session never had is accepted and unknown', async () => {
+  const h = load({ fetchImpl: provider() });
+  try {
+    const orderId = 'NAUNGDEMO-2-abcdef';
+    const body = { order_id: orderId, status_code: '200', gross_amount: '25000.00', transaction_status: 'settlement' };
+    body.signature_key = crypto.createHash('sha512').update(body.order_id + body.status_code + body.gross_amount + 'server-key').digest('hex');
+    assert.deepEqual(h.pay.handleNotification(body), { ok: true, known: false });
+  } finally { h.restore(); }
+});
