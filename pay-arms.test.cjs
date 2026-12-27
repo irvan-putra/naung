@@ -449,3 +449,47 @@ test('the pay page says checkout is disabled when the keys are missing', () => {
     assert.doesNotMatch(page, /data-client-key/);
   } finally { h.restore(); }
 });
+test('each malformed saved shop is refused with its own reason, in the measured process', () => {
+  const tryLoad = (shop) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'naung-pay-bad-'));
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ version: 1, id: 'bad', values: { shop } }));
+    const saved = process.env.NAUNG_DATA_DIR;
+    process.env.NAUNG_DATA_DIR = dir;
+    delete require.cache[require.resolve('./state-store')];
+    try {
+      delete require.cache[require.resolve('./pay')];
+      require('./pay');
+      return null;
+    } catch (err) {
+      return err;
+    } finally {
+      delete require.cache[require.resolve('./pay')];
+      delete require.cache[require.resolve('./state-store')];
+      if (saved === undefined) delete process.env.NAUNG_DATA_DIR;
+      else process.env.NAUNG_DATA_DIR = saved;
+    }
+  };
+  const good = { items: [item()], orders: [], inventory: [['stark-holo', { stock: 5, reserved: 0 }]], paidEvents: [] };
+  assert.equal(tryLoad(good), null, 'the good shop opens');
+  assert.match(String(tryLoad({ ...good, items: [item({ price: 0 })] })), /Invalid saved catalog or inventory/);
+  assert.match(String(tryLoad({ ...good, inventory: [['stark-holo', { stock: -1, reserved: 0 }]] })), /Invalid saved catalog or inventory/);
+  assert.match(String(tryLoad({ ...good, inventory: [['stark-holo', { stock: 5, reserved: 9 }]] })), /Invalid saved catalog or inventory/);
+  assert.match(String(tryLoad({ ...good, inventory: [] })), /Invalid saved catalog or inventory/);
+  assert.match(String(tryLoad({ ...good, orders: [['NAUNGDEMO-1-abcdef', { orderId: 'NAUNGDEMO-1-abcdef', itemId: 'gone' }]] })), /Invalid saved order/);
+  assert.match(String(tryLoad({ ...good, orders: [['NAUNGDEMO-1-abcdef', { orderId: 7, itemId: 'stark-holo' }]] })), /Invalid saved order/);
+  assert.match(String(tryLoad({ ...good, inventory: [['stark-holo', { stock: 5, reserved: 1 }]] })), /Saved reservation count mismatch/);
+});
+
+test('the shop and sell text follow the storage the session has', async () => {
+  const ephemeral = load({ fetchImpl: provider() });
+  try {
+    assert.equal(await ephemeral.pay.marketCommand(null), null);
+    assert.match(await ephemeral.pay.marketCommand('/shop'), /reset on restart/);
+    assert.match(await ephemeral.pay.marketCommand('/sell Item name | 5000 | 2'), /Listing resets on restart/);
+  } finally { ephemeral.restore(); }
+  const persistent = loadWithShop({ items: [item()], orders: [], inventory: [['stark-holo', { stock: 5, reserved: 0 }]], paidEvents: [] });
+  try {
+    assert.match(await persistent.pay.marketCommand('/shop'), /use private storage/);
+    assert.match(await persistent.pay.marketCommand('/sell Another item | 5000 | 2'), /Listing uses private storage/);
+  } finally { persistent.restore(); }
+});

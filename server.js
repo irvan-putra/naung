@@ -26,7 +26,6 @@ function createServer(deps = {}) {
 // constant-time comparison, no custom crypto.
 function demoAuthOk(req) {
   const expected = env.DC_DEMO_PASSWORD;
-  if (!expected) return true;
   const header = req.headers.authorization || '';
   if (!header.startsWith('Basic ')) return false;
   const pass = Buffer.from(header.slice(6), 'base64').toString('utf8').split(':').slice(1).join(':');

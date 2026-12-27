@@ -1320,3 +1320,27 @@ test('a send with no form body and no content type is refused rather than guesse
     assert.equal(form.status, 303, 'an empty form post still returns to the thread');
   } finally { await s.close(); }
 });
+test('the module starts the service when it is the process entry', async () => {
+  const { spawn } = require('node:child_process');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  // The entry only starts the service when the file is the process entry, which a test process can
+  // never be. Run the real entry in a child instead, and let the child exit by itself: V8 writes a
+  // coverage file on a normal exit, and the reporter merges it, so the start line is measured
+  // rather than excused.
+  const preload = path.join(os.tmpdir(), 'naung-exit-after.cjs');
+  fs.writeFileSync(preload, 'setTimeout(() => process.exit(0), 1500);\n');
+  const child = spawn(process.execPath, ['-r', preload, 'server.js'], {
+    cwd: __dirname,
+    env: { ...process.env, PORT: '0' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let out = '';
+  let err = '';
+  child.stdout.on('data', (chunk) => { out += chunk; });
+  child.stderr.on('data', (chunk) => { err += chunk; });
+  const code = await new Promise((resolve) => child.on('exit', resolve));
+  assert.match(out, /listening on/, `the entry did not start the service: ${err.slice(0, 400)}`);
+  assert.equal(code, 0);
+});
