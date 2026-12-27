@@ -1,0 +1,50 @@
+name: tests
+
+# Two kinds of test live in this repo and neither ran in CI: the unit tests
+# (*.test.cjs), which `node --test` finds, and five end-to-end proofs
+# (*-test.cjs) that `node --test` never matches at all - they spawn the real
+# server and a real DeltaChat peer. A test file the runner cannot see is the
+# same defect as a guard that cannot tell the difference, so both are run here.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      # Node 22 measures statements, branches and functions itself, so the gate
+      # needs no extra dependency. 100 on all three is the rule, with nothing
+      # excluded but the test files themselves (they are not the program).
+      # scripts/ is measured like everything else: it is this repository's code.
+      # The gate went on while the figure is still short, on purpose.
+      - name: unit tests, with the coverage gate
+        run: |
+          node --test --experimental-test-coverage \
+            --test-coverage-exclude='*.test.cjs' \
+            --test-coverage-exclude='*-test.cjs' \
+            --test-coverage-lines=100 \
+            --test-coverage-branches=100 \
+            --test-coverage-functions=100 \
+            *.test.cjs
+
+  proofs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      # These five spawn the server and a DeltaChat peer; they are proofs of
+      # behaviour, not coverage, so they run on their own and report pass/fail.
+      - name: end-to-end proofs
+        run: node --test *-test.cjs
