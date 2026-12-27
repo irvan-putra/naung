@@ -169,9 +169,13 @@ function mapProviderStatus(ts, fraud) {
 }
 
 function applyProvider(order, ts, fraud) {
-  // Monotonic: a late pending/cancel never overwrites paid or refunded.
-  if (order.state === 'paid' || order.state === 'refunded') return;
-  order.state = mapProviderStatus(ts, fraud);
+  // Monotonic, with one exception: a late pending or cancel never overwrites paid, and refunded is
+  // final. A refund is the exception because the provider has said the money went back, and an
+  // order that stayed paid after that would be a wrong answer to anyone reading it.
+  const next = mapProviderStatus(ts, fraud);
+  if (order.state === 'refunded') return;
+  if (order.state === 'paid' && next !== 'refunded') return;
+  order.state = next;
   const firstPaid = order.state === 'paid' && !order.stockApplied;
   if (firstPaid) {
     const inv = inventory.get(order.itemId);

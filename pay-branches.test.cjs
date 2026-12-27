@@ -84,13 +84,19 @@ test('a notification for an unknown order is refused, and a known one moves the 
       assert.equal(paid.ok, true);
       assert.equal(pay.publicOrder(pay.orders.get(order.orderId)).state, 'paid');
 
-      // A late pending, a refund and an unknown status all leave a paid order alone: the module
-      // treats paid as final. Asserted as it behaves; whether a refund should move a paid order is
-      // a product question, not a test's to answer.
-      for (const status of ['pending', 'refund', 'something_new']) {
+      // A late pending or an unknown status never moves a paid order, but a refund does: the
+      // provider has said the money went back, and the order has to say so too.
+      for (const status of ['pending', 'something_new']) {
         pay.handleNotification({ order_id: order.orderId, transaction_status: status, status_code: '200', gross_amount: amount, signature_key: sign(order.orderId, 200, amount) });
         assert.equal(pay.publicOrder(pay.orders.get(order.orderId)).state, 'paid', status);
       }
+      const refundOfPaid = pay.handleNotification({ order_id: order.orderId, transaction_status: 'refund', status_code: '200', gross_amount: amount, signature_key: sign(order.orderId, 200, amount) });
+      assert.equal(refundOfPaid.ok, true);
+      assert.equal(pay.publicOrder(pay.orders.get(order.orderId)).state, 'refunded', 'a refund moves a paid order');
+
+      // And once refunded it stays refunded.
+      pay.handleNotification({ order_id: order.orderId, transaction_status: 'pending', status_code: '200', gross_amount: amount, signature_key: sign(order.orderId, 200, amount) });
+      assert.equal(pay.publicOrder(pay.orders.get(order.orderId)).state, 'refunded');
 
       // A refund does move an order that has not been paid.
       const second = await pay.createOrder(pay.catalog()[1].id);
