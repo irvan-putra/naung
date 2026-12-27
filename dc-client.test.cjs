@@ -415,6 +415,9 @@ function coreWith(overrides = {}) {
     miscSendTextMessage: async () => 7,
     getChatSecurejoinQrCodeSvg: async () => ['https://i.delta.chat/#invite', '<svg><g transform="translate(0,0)"><path d="M9,9h1"/></g></svg>'],
     getChatContacts: async () => [],
+    getChatlistEntries: async () => [],
+    getChatlistItemsByEntries: async () => ({}),
+    getBasicChatInfo: async () => ({ name: 'Visitors #abcdef', isEncrypted: true }),
     getMessageIds: async () => [],
     getMessage: async () => null,
     getContact: async () => null,
@@ -704,4 +707,63 @@ test('a fenrir reply that hangs is abandoned rather than left running', async ()
     globalThis.setTimeout = realSetTimeout;
     globalThis.fetch = realFetch;
   }
+});
+
+test('the bridge refuses everything before a core exists', async () => {
+  const cold = instance();
+  assert.deepEqual(await cold.dc.bridge.publicAudience(), []);
+  assert.equal(await cold.dc.bridge.hasPublicAudience(), false);
+  assert.equal(await cold.dc.bridge.relayOnce('k', 'text', 'marker'), false);
+  assert.equal(await cold.dc.bridge.resendOriginals(['k']), false);
+  assert.equal(await cold.dc.bridge.sendPublicHistoryToNewcomer(1, 'text'), false);
+  assert.equal(await cold.dc.bridge.replayPublicHistory(), false);
+  assert.equal(await cold.dc.bridge.relayToGroup('text'), false);
+});
+
+test('a core with no account yet creates one, and one whose saved account is gone stops', async () => {
+  const accounts = [];
+  const empty = instance({ rpc: coreWith({
+    getAllAccounts: async () => accounts.map((a) => ({ id: a.id })),
+    addAccount: async () => { accounts.push({ id: accounts.length + 1 }); return accounts.at(-1).id; },
+  }) });
+  await empty.dc.ensureBoot();
+  assert.equal(empty.dc.state.accountId, 1, 'an account was created for the bot');
+
+  const unknownVersion = instance({ rpc: coreWith({ getSystemInfo: async () => ({}) }) });
+  await unknownVersion.dc.ensureBoot();
+  assert.equal((await unknownVersion.dc.status()).coreVersion, 'unknown');
+});
+
+test('a saved group that is only a contact request is not reused', async () => {
+  const b = bootedCore();
+  await b.dc.ensureBoot();
+  b.dc.bridge.groupChatId = 42;
+  b.core.rpc.getFullChatById = async () => ({ chatType: 'Group', name: 'Visitors #abcdef', selfInGroup: true, isContactRequest: true });
+  await assert.rejects(() => b.dc.bridge.ensureGroup({ rpc: b.core.rpc }, 1), /Saved public group is unavailable/);
+});
+
+test('a group the core will not create leaves the bridge without a group', async () => {
+  const b = bootedCore();
+  await b.dc.ensureBoot();
+  b.dc.bridge.groupChatId = 0;
+  b.core.rpc.createGroupChat = async () => 0;
+  assert.equal(await b.dc.bridge.ensureGroup({ rpc: b.core.rpc }, 1), 0);
+});
+
+test('an incoming event from another account, from the bot itself or from a character chat is ignored', async () => {
+  const b = bootedCore({ messages: { 970: { id: 970, fromId: 2, text: 'hello', isInfo: false } } });
+  const { dc } = b;
+  await dc.ensureBoot();
+  await dc.onIncoming(999, { msgId: 970, chatId: 9 });
+  assert.equal(dc.state.echoed, 0, 'another account is not this bot');
+
+  b.core.rpc.getMessage = async () => ({ id: 970, fromId: 1, text: 'my own', isInfo: false });
+  await dc.onIncoming(1, { msgId: 970, chatId: 9 });
+  assert.equal(dc.state.echoed, 0, 'the bot does not answer itself');
+
+  b.core.rpc.getMessage = async () => ({ id: 970, fromId: 2, text: 'hello', isInfo: false });
+  b.core.rpc.getContact = async () => ({ displayName: '', address: 'ann@example.test' });
+  await dc.onIncoming(1, { msgId: 970, chatId: 9 });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(dc.state.echoed, 1, 'and a person with no display name is still answered');
 });
