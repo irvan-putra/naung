@@ -502,3 +502,47 @@ test('a lost rpc transport is recorded, and any other crash is rethrown', async 
   }
   assert.throws(() => handler(new Error('something else')), /something else/);
 });
+
+test('a boot survives the rpc calls that are allowed to fail', async () => {
+  const tolerate = instance({
+    rpc: coreWith({
+      setConfig: async () => { throw new Error('display name refused'); },
+      miscSendTextMessage: async () => { throw new Error('announcement refused'); },
+      addContactToChat: async () => { throw new Error('join refused'); },
+      markseenMsgs: async () => { throw new Error('seen refused'); },
+    }),
+  });
+  await tolerate.dc.ensureBoot();
+  assert.equal(tolerate.dc.state.configured, true, 'the bot is up even when those calls fail');
+  assert.equal(tolerate.dc.bridge.groupChatId, 42, 'the group was still created');
+});
+
+test('an incoming message survives every rpc call around it failing', async () => {
+  const b = bootedCore({
+    messages: { 901: { id: 901, fromId: 2, text: 'hello', isInfo: false } },
+  });
+  const { dc } = b;
+  await dc.ensureBoot();
+  b.core.rpc.getContact = async () => { throw new Error('contact gone'); };
+  b.core.rpc.markseenMsgs = async () => { throw new Error('seen gone'); };
+  b.core.rpc.addContactToChat = async () => { throw new Error('join gone'); };
+  b.core.rpc.getMessageIds = async () => { throw new Error('ids gone'); };
+  b.core.rpc.miscSendTextMessage = async () => { throw new Error('send gone'); };
+  // The reply itself is not wrapped: a send that fails rejects, and the handler that called
+  // onIncoming is the one that records it.
+  await assert.rejects(() => dc.onIncoming(1, { msgId: 901, chatId: 9 }), /send gone/);
+  assert.equal(dc.state.echoed, 0);
+});
+
+test('the public history replay runs against the group and the characters', async () => {
+  const b = bootedCore();
+  const { dc } = b;
+  await dc.ensureBoot();
+  b.core.rpc.getMessageIds = async () => [1];
+  b.core.rpc.getMessage = async () => ({ id: 1, fromId: 1, text: 'an original', state: 26, sortTimestamp: 1 });
+  let resent = 0;
+  b.core.rpc.resendMessages = async () => { resent += 1; };
+  const out = await dc.bridge.replayPublicHistory();
+  assert.equal(out, true);
+  assert.ok(resent >= 1, 'the originals were resent');
+});
