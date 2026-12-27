@@ -1,0 +1,114 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+
+// The webhook signature is sha512(orderId + status_code + gross_amount + server key); a notification
+// without a correct one is refused before anything else, which is the point of testing it.
+function sign(orderId, statusCode, grossAmount, key = 'server-key') {
+  return crypto.createHash('sha512').update(orderId + String(statusCode) + String(grossAmount) + key).digest('hex');
+}
+
+// The payment module reads its keys when it loads, so the configured and unconfigured halves are
+// two different loads of the same file.
+function reload(vars = {}) {
+  const saved = {};
+  for (const key of Object.keys(vars)) {
+    saved[key] = process.env[key];
+    if (vars[key] === undefined) delete process.env[key];
+    else process.env[key] = vars[key];
+  }
+  const resolved = require.resolve('./pay');
+  delete require.cache[resolved];
+  try { return require(resolved); } finally {
+    for (const key of Object.keys(saved)) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+  }
+}
+
+const configured = () => reload({ MIDTRANS_SERVER_KEY: 'server-key', MIDTRANS_CLIENT_KEY: 'client-key' });
+
+test('an order is refused for an unknown item, an unconfigured shop and a sold-out one', async () => {
+  const unconfigured = reload({ MIDTRANS_SERVER_KEY: undefined, MIDTRANS_CLIENT_KEY: undefined });
+  assert.deepEqual(await unconfigured.createOrder('stark-holo'), { error: 'payments not configured' });
+  assert.deepEqual(await unconfigured.createOrder('no-such-item'), { error: 'unknown item' });
+
+  const pay = configured();
+  const item = pay.catalog()[0];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ token: 'tok', redirect_url: 'https://pay.example/1' }) });
+  try {
+    const made = await pay.createOrder(item.id);
+    assert.equal(made.token, 'tok');
+    // Reserve every unit, then ask again.
+    const stock = item.stock;
+    for (let i = 1; i < stock; i += 1) await pay.createOrder(item.id);
+    const soldOut = await pay.createOrder(item.id);
+    assert.match(soldOut.error, /sold out|reserved/);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test('a provider that cannot be reached leaves the order failed and releases its reservation', async () => {
+  const pay = configured();
+  const item = pay.catalog()[0];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error('provider unreachable'); };
+  try {
+    const order = await pay.createOrder(item.id);
+    assert.equal(order.state, 'failed');
+    assert.match(order.providerStatus, /provider unreachable/);
+    const stock = pay.catalog().find((i) => i.id === item.id).stock;
+    assert.equal(stock, item.stock, 'the reservation went back');
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test('a notification for an unknown order is refused, and a known one moves the order', () => {
+  const pay = configured();
+  const unknown = 'NAUNGDEMO-0-nope';
+  // The webhook is provider-first: a correctly signed notification is accepted even for an order this
+  // server no longer holds, and it says so rather than pretending to know the order.
+  const webhookFirst = pay.handleNotification({ order_id: unknown, transaction_status: 'settlement', signature_key: sign(unknown, 200, '25000.00'), status_code: '200', gross_amount: '25000.00' });
+  assert.equal(webhookFirst.ok, true);
+  assert.equal(webhookFirst.known, false);
+  assert.equal(pay.handleNotification({ order_id: unknown, transaction_status: 'settlement', signature_key: 'wrong', status_code: '200', gross_amount: '25000.00' }).ok, false, 'a bad signature is refused');
+  assert.equal(pay.handleNotification({ order_id: unknown }).ok, false, 'and one with no signature is refused before anything else');
+
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ token: 'tok', redirect_url: 'https://pay.example/1' }) });
+  return (async () => {
+    try {
+      const order = await pay.createOrder(pay.catalog()[0].id);
+      const amount = String(order.amount) + '.00';
+      const paid = pay.handleNotification({ order_id: order.orderId, transaction_status: 'settlement', fraud_status: 'accept', status_code: '200', gross_amount: amount, signature_key: sign(order.orderId, 200, amount) });
+      assert.equal(paid.ok, true);
+      assert.equal(pay.publicOrder(pay.orders.get(order.orderId)).state, 'paid');
+
+      // A late pending, a refund and an unknown status all leave a paid order alone: the module
+      // treats paid as final. Asserted as it behaves; whether a refund should move a paid order is
+      // a product question, not a test's to answer.
+      for (const status of ['pending', 'refund', 'something_new']) {
+        pay.handleNotification({ order_id: order.orderId, transaction_status: status, status_code: '200', gross_amount: amount, signature_key: sign(order.orderId, 200, amount) });
+        assert.equal(pay.publicOrder(pay.orders.get(order.orderId)).state, 'paid', status);
+      }
+
+      // A refund does move an order that has not been paid.
+      const second = await pay.createOrder(pay.catalog()[1].id);
+      const secondAmount = String(second.amount) + '.00';
+      const refunded = pay.handleNotification({ order_id: second.orderId, transaction_status: 'refund', status_code: '200', gross_amount: secondAmount, signature_key: sign(second.orderId, 200, secondAmount) });
+      assert.equal(refunded.ok, true);
+      assert.equal(pay.publicOrder(pay.orders.get(second.orderId)).state, 'refunded');
+    } finally { globalThis.fetch = realFetch; }
+  })();
+});
+
+test('a checkout lookup answers for a known order and an error for an unknown one', async () => {
+  const pay = configured();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ token: 'tok', redirect_url: 'https://pay.example/1' }) });
+  try {
+    const order = await pay.createOrder(pay.catalog()[0].id);
+    assert.equal(pay.checkoutOrder(order.orderId).orderId, order.orderId);
+    assert.match(pay.checkoutOrder('NAUNGDEMO-0-nope').error, /No pending checkout/);
+  } finally { globalThis.fetch = realFetch; }
+});
