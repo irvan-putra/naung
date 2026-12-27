@@ -636,3 +636,47 @@ test('a configured owner invite adds the owner, and a bad one is retried rather 
   assert.equal(bad.dc.state.ownerAutoAddPending, true, 'a bad invite is recorded as pending, not thrown');
   assert.notEqual(bad.dc.state.ownerAutoAdded, true);
 });
+
+
+test('an incoming message whose lookups fail is dropped quietly, and a group that cannot be created is reported', async () => {
+  const b = bootedCore({ messages: { 950: { id: 950, fromId: 2, text: 'hello', isInfo: false } } });
+  const { dc } = b;
+  await dc.ensureBoot();
+  b.core.rpc.getMessage = async () => { throw new Error('message gone'); };
+  await dc.onIncoming(1, { msgId: 950, chatId: 9 });
+  assert.equal(dc.state.echoed, 0, 'a message that cannot be read is not acted on');
+
+  b.core.rpc.getMessage = async () => ({ id: 950, fromId: 2, text: 'hello', isInfo: false });
+  b.core.rpc.getContact = async () => { throw new Error('contact gone'); };
+  b.core.rpc.markseenMsgs = async () => { throw new Error('seen gone'); };
+  b.core.rpc.addContactToChat = async () => { throw new Error('join gone'); };
+  b.core.rpc.getMessageIds = async () => { throw new Error('ids gone'); };
+  await dc.onIncoming(1, { msgId: 950, chatId: 9 });
+  assert.equal(dc.state.echoed, 1, 'it still answers, with the context it could get');
+
+  // A group that cannot be created leaves no group id rather than throwing.
+  const fresh = bootedCore();
+  await fresh.dc.ensureBoot();
+  fresh.core.rpc.createGroupChat = async () => { throw new Error('core refused'); };
+  fresh.dc.bridge.groupChatId = 0;
+  assert.equal(await fresh.dc.bridge.ensureGroup({ rpc: fresh.core.rpc }, 1), 0);
+});
+
+test('a fenrir reply that hangs is abandoned rather than left running', async () => {
+  const { dc } = instance({ env: { FENRIR_API_KEY: 'k', FENRIR_BASE_URL: 'https://fenrir.invalid' } });
+  const realSetTimeout = globalThis.setTimeout;
+  let aborted = null;
+  globalThis.setTimeout = (fn, ms) => { if (ms === 15000) { aborted = fn; return 0; } return realSetTimeout(fn, ms); };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (url, opts) => new Promise((resolve, reject) => {
+    opts.signal.addEventListener('abort', () => { const e = new Error('aborted'); e.name = 'AbortError'; reject(e); });
+  });
+  try {
+    const pending = dc.fenrir.reply('hello', [], null);
+    aborted();
+    assert.equal(await pending, null, 'the abandoned call returns nothing rather than hanging');
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.fetch = realFetch;
+  }
+});
