@@ -1237,3 +1237,45 @@ test('a checkout created from the api carries the pages return flag and the sand
     assert.equal(wrongMethod.status, 405);
   } finally { await s.close(); }
 });
+test('the checkout and status routes answer for a known order, a recovered one and an unknown one', async () => {
+  const s = await serve({}, {
+    pay: {
+      checkoutOrder: (id) => (id === 'NAUNGDEMO-1-abcdef'
+        ? { orderId: id, itemName: 'Lamp', amount: 25000, state: 'awaiting_payment', token: 'tok', redirectUrl: 'https://pay.example/1' }
+        : { error: 'No pending checkout for this order.' }),
+    },
+  });
+  try {
+    const pending = await s.get('/api/pay/checkout?id=NAUNGDEMO-1-abcdef');
+    assert.equal(pending.status, 200);
+    const pendingBody = await pending.json();
+    assert.equal(pendingBody.token, 'tok');
+    assert.equal(pendingBody.clientKey, 'synthetic');
+    const none = await s.get('/api/pay/checkout?id=NAUNGDEMO-2-abcdef');
+    assert.match((await none.json()).error, /No pending checkout/);
+    const known = await s.get('/api/pay/status?id=NAUNGDEMO-1-abcdef');
+    assert.equal(known.status, 200);
+    const knownBody = await known.json();
+    assert.equal(knownBody.item, 'stark-lamp');
+    const recovered = await s.get('/api/pay/status?id=NAUNGDEMO-9-recovered');
+    assert.equal((await recovered.json()).providerStatus, 'settlement');
+    const unknown = await s.get('/api/pay/status?id=NAUNGDEMO-3-abcdef');
+    assert.match((await unknown.json()).error, /unknown order/);
+    const wrongMethod = await s.get('/api/pay/checkout', { method: 'POST', redirect: 'manual' });
+    assert.equal(wrongMethod.status, 405);
+    const wrongStatusMethod = await s.get('/api/pay/status', { method: 'POST', redirect: 'manual' });
+    assert.equal(wrongStatusMethod.status, 405);
+  } finally { await s.close(); }
+});
+
+test('each api group answers a preflight for the allowed origin and refuses a foreign one', async () => {
+  const s = await serve();
+  try {
+    for (const path of ['/api/pay/create', '/api/visitor/messages', '/api/server-info']) {
+      const allowed = await s.get(path, { method: 'OPTIONS', headers: { origin: allowedOrigin } });
+      assert.equal(allowed.status, 204, path);
+      const foreign = await s.get(path, { method: 'OPTIONS', headers: { origin: 'https://evil.test' } });
+      assert.equal(foreign.status, 403, path);
+    }
+  } finally { await s.close(); }
+});
