@@ -15,3 +15,15 @@ test('homepage archive is inline and does not replace the live poll target',()=>
 test('historical source groups are newest first without mutating stored records',()=>{const {newestFirst}=require('./history-seed');const records=[{source:'web-feed',time:'11:53',text:'old web'},{source:'web-feed',time:'14:05',text:'new web'},{source:'native-group',time:'2026-11-22T11:48:05Z',text:'old native'},{source:'native-group',time:'2026-11-22T14:05:36Z',text:'new native'}];const before=JSON.stringify(records);const groups=newestFirst(records);assert.deepEqual(groups.map(g=>g.records.map(r=>r.text)),[['new web','old web'],['new native','old native']]);assert.equal(JSON.stringify(records),before);const html=render({capturedAt:seed.capturedAt,records});assert.ok(html.indexOf('new web')<html.indexOf('old web'));assert.ok(html.indexOf('new native')<html.indexOf('old native'));assert.ok(html.includes('sources are kept separate'));});
 
 test('dates use recorded native timestamps or exact web/native evidence, never capture date alone',()=>{const {datedRecords}=require('./history-seed');const r=datedRecords([{source:'web-feed',time:'12:38',text:'same'},{source:'native-group',time:'2026-11-22T12:38:14.000Z',text:'same'},{source:'web-feed',time:'14:05',text:'unmatched'}]);assert.ok(r[0].displayTime.includes('2026-11-22 12:38 UTC'));assert.ok(r[0].displayTime.includes('19:38 WIB'));assert.ok(r[1].displayTime.includes('22 Nov 2026'));assert.ok(r[1].displayTime.includes('19:38:14 WIB'));assert.ok(r[2].displayTime.includes('unconfirmed'));});
+test('a seed inside the served source, or larger than two megabytes, is refused before it is read',()=>{
+ const d=fs.mkdtempSync(path.join(os.tmpdir(),'naung-seed-')),root=path.join(d,'private');fs.mkdirSync(root);
+ const inside=run(root,path.join(__dirname,'package.json'));assert.notEqual(inside.status,0);assert.match(inside.stderr,/outside served source/);
+ const big=path.join(d,'big.json');fs.writeFileSync(big,JSON.stringify(seed));fs.truncateSync(big,2*1024*1024+1);
+ const tooBig=run(root,big);assert.notEqual(tooBig.status,0);assert.match(tooBig.stderr,/History seed too large/);
+ fs.rmSync(d,{recursive:true,force:true});
+});
+test('rendering with no archive says there is none',()=>{
+ const {render,renderInline}=require('./history-seed');
+ assert.match(render(null),/No archive imported/);
+ assert.equal(renderInline(null),'');
+});

@@ -15,3 +15,9 @@ test('current public replay is bounded to latest 100 original messages',async()=
  let sent;const rpc={getMessageIds:async()=>Array.from({length:130},(_,i)=>i+1),getMessage:async(a,id)=>({id,fromId:1,text:'public '+id,state:26,timestamp:id}),resendMessages:async(a,ids)=>{sent=ids;}};
  assert.equal(await replayPublicOriginals(rpc,[{accountId:1,chatId:10}]),true);assert.equal(sent.length,100);assert.equal(sent[0],31);
 });
+test('originals with the same timestamp keep a stable per-account and per-id order',async()=>{
+ const fixtures={'1:10':[{id:14,fromId:1,text:'a',state:26,timestamp:7},{id:15,fromId:1,text:'b',state:26,timestamp:7},{id:12,fromId:1,text:'c',state:26,timestamp:5}],'2:20':[{id:21,fromId:1,text:'d',state:28,timestamp:7}]};
+ const sent=[];const rpc={getMessageIds:async(a,g)=>fixtures[a+':'+g].map(m=>m.id),getMessage:async(a,id)=>Object.values(fixtures).flat().find(m=>m.id===id),resendMessages:async(a,ids)=>sent.push([a,ids])};
+ assert.equal(await replayPublicOriginals(rpc,[{accountId:2,chatId:20},{accountId:1,chatId:10}]),true);
+ assert.deepEqual(sent,[[1,[12,14,15]],[2,[21]]]);
+});

@@ -50,3 +50,19 @@ test('disk write failure stops instead of continuing with unsaved paid state',()
  const r=run(d,`const s=require('./state-store');require('node:fs').renameSync=()=>{const e=new Error('test-only');e.code='ENOSPC';throw e;};s.set('counter',2);`,false);
  assert.equal(r.status,74);assert.equal(JSON.parse(fs.readFileSync(path.join(d,'state.json'))).values.counter,1);
 });
+test('a state snapshot over the size limit is refused instead of parsed', () => {
+  const d = dir();
+  const file = path.join(d, 'state.json');
+  fs.writeFileSync(file, '');
+  fs.truncateSync(file, 64 * 1024 * 1024 + 1);
+  const r = run(d, `require('./state-store')`, false);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /State snapshot is too large/);
+});
+test('a state write that fails stops the process instead of publishing unsaved state', () => {
+  const d = dir();
+  run(d, `require('./state-store').set('example',{x:1});`);
+  const r = run(d, `const fs=require('node:fs'),path=require('node:path');const s=require('./state-store');const f=path.join(process.env.NAUNG_DATA_DIR,'state.json');fs.unlinkSync(f);fs.mkdirSync(f);s.set('example',{x:2});`, false);
+  assert.equal(r.status, 74);
+  assert.match(r.stderr, /Private state write failed/);
+});

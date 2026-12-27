@@ -18,3 +18,15 @@ test('Jakarta display is independent of host zone and handles midnight; legacy U
   assert.equal(legacy.time, '23:30');
   assert.equal(messageView({ time: 'wrong', timestamp: '2026-11-22T17:05:00Z' }).time, '00:05 WIB');
 });
+test('a bot line from someone else stays quoted context, a nameless speaker falls back, and an empty reply is empty', () => {
+  const quoted = historyTurns([{ origin: 'bot', speaker: 'Ironman', text: 'earlier' }], 'Deadpool')[0];
+  assert.equal(quoted.role, 'user');
+  assert.match(quoted.content, /"origin":"bot"/);
+  assert.match(quoted.content, /"speaker":"Ironman"/);
+  assert.match(historyTurns([{ from: 'Ann', text: 'hi' }], 'Naung')[0].content, /"speaker":"Ann"/);
+  assert.equal(historyTurns([{ origin: 'bot', speaker: 'Naung', text: 'mine' }], 'Naung')[0].role, 'assistant');
+  assert.deepEqual(historyTurns([{ text: '   ' }, null, { text: 5 }], 'Naung'), []);
+  assert.equal(cleanReply(null), '');
+  assert.equal(cleanReply(''), '');
+  assert.equal(cleanReply('  plain  '), 'plain');
+});
