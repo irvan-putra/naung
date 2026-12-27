@@ -528,10 +528,10 @@ test('an incoming message survives every rpc call around it failing', async () =
   b.core.rpc.addContactToChat = async () => { throw new Error('join gone'); };
   b.core.rpc.getMessageIds = async () => { throw new Error('ids gone'); };
   b.core.rpc.miscSendTextMessage = async () => { throw new Error('send gone'); };
-  // The reply itself is not wrapped: a send that fails rejects, and the handler that called
-  // onIncoming is the one that records it.
-  await assert.rejects(() => dc.onIncoming(1, { msgId: 901, chatId: 9 }), /send gone/);
-  assert.equal(dc.state.echoed, 0);
+  // The reply send records its failure instead of rejecting out of a call nobody awaits.
+  await dc.onIncoming(1, { msgId: 901, chatId: 9 });
+  assert.match(dc.state.lastError, /send gone/);
+  assert.equal(dc.state.echoed, 1);
 });
 
 test('the public history replay runs against the group and the characters', async () => {
@@ -545,4 +545,67 @@ test('the public history replay runs against the group and the characters', asyn
   const out = await dc.bridge.replayPublicHistory();
   assert.equal(out, true);
   assert.ok(resent >= 1, 'the originals were resent');
+});
+
+test('a store-disabled instance boots and keeps nothing on disk', async () => {
+  const saved = {};
+  const handlers = {};
+  const core = { rpc: coreWith(), on: (event, cb) => { handlers[event] = cb; }, close: () => {} };
+  const dcInstance = createDc({
+    store: { enabled: false, get: (k, f) => f, set: (k, v) => { saved[k] = v; } },
+    // Without a store the native data directory comes from the environment, so it is pinned to a
+    // fresh one: a shared /tmp path would carry another test's character file into this one.
+    env: { NAUNG_NATIVE_TEST_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'naung-native-')) },
+    existsSync: () => false,
+    process: { on() {}, env: {} },
+    importRpcServer: async () => ({ startDeltaChat: async () => core }),
+  });
+  await dcInstance.ensureBoot();
+  assert.equal(dcInstance.state.configured, true);
+  assert.equal(dcInstance.bridge.groupChatId, 42, 'the group is still created without a store');
+  assert.ok(saved.bridge, 'the module hands the bridge to the store, and the store decides whether to keep it');
+});
+
+test('the chat list and a chat read report what the core gives them, including the odd shapes', async () => {
+  const b = bootedCore({
+    messages: {
+      601: { id: 601, fromId: 1, text: 'from the bot', timestamp: 1700000000 },
+      602: { id: 602, fromId: 2, text: 'from a person', timestamp: 1700000000 },
+      603: { id: 603, fromId: 3, text: 'from someone unknown' },
+    },
+    contacts: { 2: { displayName: 'Ann', address: 'ann@example.test' }, 3: { addr: 'cid@example.test' } },
+  });
+  const { dc } = b;
+  await dc.ensureBoot();
+  b.core.rpc.getChatlistEntries = async () => [42, 43];
+  b.core.rpc.getChatlistItemsByEntries = async () => ({
+    42: { kind: 'ChatListItem', name: 'Visitors #abcdef', summaryText1: 'Ann: hi' },
+    43: { kind: 'Something else', name: 'not a chat' },
+  });
+  const chats = await dc.listChats();
+  assert.equal(chats.chats.length, 1, 'only the public group, and only a real chat item');
+  assert.equal(chats.chats[0].preview, 'Ann: hi');
+
+  b.core.rpc.getMessageIds = async () => [601, 602, 603];
+  const read = await dc.readChat(42);
+  assert.equal(read.messages.length, 3);
+  assert.equal(read.messages[0].from, 'bot');
+  assert.equal(read.messages[1].from, 'Ann');
+  assert.equal(read.messages[2].from, 'cid@example.test', 'a contact with only an address is named by it');
+  assert.match(read.messages[0].time, /WIB$/);
+
+  b.core.rpc.getBasicChatInfo = async () => ({});
+  const unnamed = await dc.readChat(42);
+  assert.equal(unnamed.chat.name, 'Chat 42');
+  assert.equal(unnamed.chat.encrypted, false);
+});
+
+test('the pages are reported as still setting up before the account is configured', async () => {
+  const b = bootedCore();
+  await b.dc.ensureBoot();
+  b.dc.state.accountId = null;
+  b.dc.state.configured = false;
+  assert.match((await b.dc.listChats()).disabled, /still being set up/);
+  assert.match((await b.dc.readChat(1)).disabled, /still being set up/);
+  assert.match((await b.dc.sendText(1, 'hello')).error, /still being set up/);
 });

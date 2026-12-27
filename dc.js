@@ -424,7 +424,11 @@ async function onIncoming(accountId, event) {
     || (fenrir.enabled()
       ? `AI reply unavailable right now, echoing instead. You said: ${text.slice(0, 500)}`
       : `You said: ${text.slice(0, 500)}`);
-  await dc.rpc.miscSendTextMessage(accountId, event.chatId, reply);
+  // A failed reply is recorded where it can be read, not thrown out of a call nobody awaits:
+  // an unhandled rejection here would surface somewhere no one is looking.
+  await dc.rpc.miscSendTextMessage(accountId, event.chatId, reply).catch((err) => {
+    state.lastError = String(err).slice(0, 200);
+  });
   await dc.rpc.markseenMsgs(accountId, [event.msgId]).catch(() => null);
   state.echoed += 1;
 }
