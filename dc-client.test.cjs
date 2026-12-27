@@ -962,3 +962,16 @@ test('the pages show the invite once it exists, and a failed group delivery', as
     { messages: [{ from: 'Ann', time: '10:00', text: 'hi', delivery: 'failed' }] });
   assert.match(home, /Group delivery failed/);
 });
+// The default importer is a dynamic import of the packaged rpc server. Starting that server needs no
+// network - only creating a chatmail account does - so the real binary runs here and the line that
+// used to be the one function this repository could not reach is exercised for real.
+test('the default core importer starts the packaged rpc server offline', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'naung-real-core-'));
+  const saved = { groupChatId: 42, groupName: '', announcements: [] };
+  const store = { enabled: false, root, get: (key, fallback) => (key === 'bridge' ? saved : fallback), set: () => {} };
+  const env = { NAUNG_NATIVE_TEST_DIR: root };
+  const dc = createDc({ store, env, existsSync: () => false, process: { on() {}, env } });
+  await assert.rejects(() => dc.ensureBoot(), /Saved public group exists but native account is missing/);
+  assert.match(String(dc.state.coreVersion), /^v?\d+\.\d+\.\d+/, 'the real core answered with its version');
+  assert.equal(dc.coreSource(), 'npm prebuilt (chatmail/core)');
+});

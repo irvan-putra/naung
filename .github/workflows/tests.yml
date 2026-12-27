@@ -22,15 +22,23 @@ jobs:
         with: { node-version: 22 }
       - run: npm ci
       # Node 22 measures statements, branches and functions itself, so the gate
-      # needs no extra dependency. 100 on all three is the rule, with nothing
-      # excluded but the test files themselves (they are not the program).
-      # scripts/ is measured like everything else: it is this repository's code.
+      # needs no extra dependency. 100 on all three is the rule. Three things are
+      # excluded and each one is a statement about which files are this
+      # repository's code, not about the bar: the test files (*.test.cjs,
+      # *-test.cjs), and vendor/, which is the upstream Delta Chat client pulled
+      # in as a file: dependency. vendor/ is excluded because it is somebody
+      # else's generated code - measuring it at 2 percent functions says nothing
+      # about naung - and because the one test that boots the real rpc server
+      # loads it. scripts/ is measured like everything else: it is this
+      # repository's code. Nothing else is excluded; if a fourth pattern ever
+      # appears here, that is a decision, not a cleanup.
       # The gate went on while the figure is still short, on purpose.
       - name: unit tests, with the coverage gate
         run: |
           node --test --experimental-test-coverage \
             --test-coverage-exclude='*.test.cjs' \
             --test-coverage-exclude='*-test.cjs' \
+            --test-coverage-exclude='vendor/**' \
             --test-coverage-lines=100 \
             --test-coverage-branches=100 \
             --test-coverage-functions=100 \
