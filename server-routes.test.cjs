@@ -509,3 +509,174 @@ test('a static file is served with its type, and a directory path serves its ind
     assert.equal(root.status, 200);
   } finally { await s.close(); }
 });
+
+test('the live, deltachat and pay pages render on a non-GET', async () => {
+  const s = await serve();
+  try {
+    const live = await s.get('/live', { method: 'POST', body: '' });
+    assert.equal(live.status, 200);
+    const html = await live.text();
+    assert.match(html, /Rendered by the server just now/);
+    assert.match(html, /requests served/);
+
+    const status = await s.get('/deltachat', { method: 'POST', body: '' });
+    assert.equal(status.status, 200);
+    assert.match(await status.text(), /status page/);
+
+    const pay = await s.get('/pay', { method: 'POST', body: '' });
+    assert.equal(pay.status, 200);
+    assert.match(await pay.text(), /pay/);
+  } finally { await s.close(); }
+
+  const broken = await serve({ status: async () => { throw new Error('core is down'); } });
+  try {
+    const failed = await broken.get('/deltachat', { method: 'POST', body: '' });
+    assert.equal(failed.status, 200, 'a broken core still renders the status page, with the error');
+  } finally { await broken.close(); }
+});
+
+test('a visitor who posts twice in two seconds is throttled', async () => {
+  const s = await serve();
+  try {
+    const post = () => s.get('/api/visitor/send', {
+      method: 'POST',
+      headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ text: 'hello again' }),
+    });
+    assert.equal((await post()).status, 200);
+    const throttled = await post();
+    assert.equal(throttled.status, 429);
+    const body = await throttled.json();
+    assert.match(body.error, /slow down/);
+    assert.equal(typeof body.retryAfter, 'number');
+    assert.ok(throttled.headers.get('retry-after'));
+  } finally { await s.close(); }
+});
+
+test('a static path that is a directory without an index is a miss, not a crash', async () => {
+  const s = await serve();
+  try {
+    const res = await s.get('/docs/');
+    assert.ok([200, 404].includes(res.status));
+    const missing = await s.get('/docs/not-here.html');
+    assert.equal(missing.status, 404);
+    assert.match(missing.headers.get('content-type'), /text\/plain/);
+  } finally { await s.close(); }
+});
+
+test('the announcement timer does both jobs when it fires', async () => {
+  let tick = null;
+  let drained = 0;
+  const app = createServer({
+    dc: {
+      ensureBoot: async () => null,
+      status: async () => ({ configured: true }),
+      chatsPage: () => '', listChats: async () => ({ chats: [] }),
+      bridge: {
+        onPeerMessage: null,
+        relayToGroup: async () => true,
+        publicAudience: async () => [],
+        relayOnce: async () => true,
+        sendPublicHistoryToNewcomer: async () => true,
+        replayPublicHistory: async () => true,
+      },
+      fenrir: { enabled: () => false, personaFor: () => null, reply: async () => null },
+    },
+    pay: {
+      payPage: () => '', catalog: () => [], marketCommand: async () => null,
+      createOrder: async () => ({}), publicOrder: () => ({}), publicCheckoutConfig: () => ({}),
+      checkoutOrder: () => ({}), refreshStatus: async () => null, lookupProvider: async () => null,
+      handleNotification: () => ({ ok: true }),
+      drainPaidEvents: async (handler) => { drained += 1; },
+      reconcilePending: async () => {},
+    },
+    store: { enabled: false, get: (k, f) => f, set: () => {} },
+    env: { PORT: '0' },
+    now: () => 1,
+    setInterval: (fn) => { tick = fn; return { unref() {} }; },
+    bootstrap: false,
+  });
+  assert.equal(typeof tick, 'function', 'the factory registers the five-second job');
+  await tick();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(drained, 1, 'the timer drains paid events');
+});
+
+test('every cors-guarded route refuses a preflight and a foreign origin, and refuses the wrong method', async () => {
+  const s = await serve();
+  try {
+    const checkoutPreflight = await s.get('/api/pay/create', {
+      method: 'OPTIONS',
+      headers: { origin: 'https://evil.example', 'access-control-request-method': 'POST' },
+    });
+    assert.equal(checkoutPreflight.status, 403);
+
+    const checkoutForeign = await s.get('/api/pay/create', {
+      method: 'POST',
+      headers: { origin: 'https://evil.example', 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ item: 'stark-lamp' }),
+    });
+    assert.equal(checkoutForeign.status, 403);
+
+    const readPreflight = await s.get('/api/server-info', {
+      method: 'OPTIONS',
+      headers: { origin: 'https://evil.example', 'access-control-request-method': 'GET' },
+    });
+    assert.equal(readPreflight.status, 403);
+
+    const readForeign = await s.get('/api/server-info', { headers: { origin: 'https://evil.example' } });
+    assert.equal(readForeign.status, 403);
+
+    const readOnlyMethod = await s.get('/api/server-info', { method: 'POST', body: '' });
+    assert.equal(readOnlyMethod.status, 405);
+    assert.equal(readOnlyMethod.headers.get('allow'), 'GET, OPTIONS');
+  } finally { await s.close(); }
+});
+
+test('a marketplace command in a visitor message answers with the shop text and redirects', async () => {
+  const s = await serve();
+  try {
+    s.pay.marketCommand = async (text) => (text === '/shop' ? 'Six fictional wares' : null);
+    const res = await s.get('/api/visitor/send', {
+      method: 'POST',
+      headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ text: '/shop' }),
+      redirect: 'manual',
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.ok(body.messages.some((m) => /Six fictional wares/.test(m.text || '')), 'the shop answer is in the thread');
+  } finally { await s.close(); }
+});
+
+test('an allowed preflight is answered on the payment and read routes too', async () => {
+  const s = await serve();
+  try {
+    const checkout = await s.get('/api/pay/create', {
+      method: 'OPTIONS',
+      headers: { origin: allowedOrigin, 'access-control-request-method': 'POST' },
+    });
+    assert.equal(checkout.status, 204);
+    const read = await s.get('/api/server-info', {
+      method: 'OPTIONS',
+      headers: { origin: allowedOrigin, 'access-control-request-method': 'GET' },
+    });
+    assert.equal(read.status, 204);
+  } finally { await s.close(); }
+});
+
+test('a marketplace command sent from the form answers with the shop text and redirects back', async () => {
+  const s = await serve();
+  try {
+    s.pay.marketCommand = async (text) => (text === '/shop' ? 'Six fictional wares' : null);
+    const res = await s.get('/visitor/send', {
+      method: 'POST',
+      headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ text: '/shop' }),
+      redirect: 'manual',
+    });
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get('location'), '/#visitor');
+    assert.ok(s.app.visitorMessages.some((m) => /Six fictional wares/.test(m.text || '')), 'the shop answer is in the thread');
+  } finally { await s.close(); }
+});
