@@ -809,3 +809,53 @@ test('the timer survives a failing startup publish as well', async () => {
   await new Promise((r) => setTimeout(r, 20));
   assert.ok(true, 'the timer returned without throwing');
 });
+
+test('the public thread keeps only the last hundred messages', async () => {
+  const s = await serve();
+  try {
+    for (let i = 0; i < 130; i += 1) s.app.appendPublic({ from: 'visitor', origin: 'human', text: `message ${i}` });
+    assert.equal(s.app.visitorMessages.length, 100);
+    assert.equal(s.app.visitorMessages.at(-1).text, 'message 129');
+    assert.equal(s.app.visitorMessages[0].text, 'message 30');
+  } finally { await s.close(); }
+});
+
+test('a saved thread that is not a thread is refused at construction, not served', async () => {
+  assert.throws(() => createServer({
+    dc: { ensureBoot: async () => null, status: async () => ({ configured: true }), bridge: { onPeerMessage: null } },
+    pay: { catalog: () => [], marketCommand: async () => null, drainPaidEvents: async () => {}, reconcilePending: async () => {} },
+    store: { enabled: false, get: (key, fallback) => (key === 'publicThread' ? { messages: 'not an array', payments: [], startup: [] } : fallback), set: () => {} },
+    env: { PORT: '0' }, now: () => 1, setInterval: () => ({ unref() {} }), bootstrap: false,
+  }), /Invalid saved public thread/);
+});
+
+test('a body over the size limit is refused before it is read', async () => {
+  const s = await serve();
+  try {
+    const res = await s.get('/api/visitor/send', {
+      method: 'POST',
+      headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'text=' + 'x'.repeat(9000),
+    });
+    assert.equal(res.status, 413);
+  } finally { await s.close(); }
+});
+
+test('a payment order that comes back with an error is reported as an error, not as an order', async () => {
+  const s = await serve();
+  try {
+    s.pay.createOrder = async () => ({ error: 'item is out of stock' });
+    const created = await s.get('/api/pay/create', {
+      method: 'POST',
+      headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ item: 'stark-lamp' }),
+    });
+    assert.equal(created.status, 200);
+    assert.equal((await created.json()).error, 'item is out of stock');
+
+    s.pay.checkoutOrder = () => ({ error: 'order expired' });
+    const checkout = await s.get('/api/pay/checkout?id=NAUNGDEMO-1-abcdef');
+    assert.equal(checkout.status, 200);
+    assert.equal((await checkout.json()).error, 'order expired');
+  } finally { await s.close(); }
+});
