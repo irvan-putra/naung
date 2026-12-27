@@ -29,3 +29,13 @@ test('a character that never joins the group stops the setup instead of waiting 
  for(let i=0;i<120&&!failed;i++){t.mock.timers.tick(250);await new Promise(r=>setImmediate(r));}
  await assert.rejects(setup,/Character group join did not finish/);
 });
+test('a character whose join poll fails once still joins on the next poll',async(t)=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'naung-team-unit-')),accounts=[{id:1}],configured=new Set([1]);let polls=0;
+ const dc={rpc:{getAllAccounts:async()=>accounts,addAccount:async()=>{accounts.push({id:accounts.length+1});},batchSetConfig:async()=>{},isConfigured:async id=>configured.has(id),setConfigFromQr:async id=>configured.add(id),listTransports:async id=>[{addr:'test'+id+'@example.test'}],startIoForAllAccounts:async()=>{},secureJoin:async id=>100+id,getFullChatById:async()=>{polls++;if(polls===1)throw new Error('rpc hiccup');return {chatType:'Group',canSend:true};}}};
+ const setup=new CharacterTeam(dir).setup(dc,1,'invite');
+ let done=false;setup.then(()=>{done=true;});
+ for(let i=0;i<10&&!done;i++){t.mock.timers.tick(250);await new Promise(r=>setImmediate(r));}
+ await setup;
+ assert.ok(polls>=2);
+});

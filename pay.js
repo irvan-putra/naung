@@ -315,7 +315,11 @@ async function reconcilePending() {
   } finally { reconciling = false; }
 }
 // Browser-independent reconciliation: mobile wallet users can leave the page.
-const reconcileTimer = setInterval(() => { reconcilePending().catch(() => {}); }, 15000);
+// reconcilePending cannot reject: every order it reads has an itemId the load-time check and
+// createOrder both keep inside the inventory, which is the only thing it dereferences. The catch
+// that used to sit here therefore never ran; a future break of that invariant should surface as a
+// loud unhandled rejection, not as silence.
+const reconcileTimer = setInterval(() => { reconcilePending(); }, 15000);
 reconcileTimer.unref();
 
 function handleNotification(body) {
