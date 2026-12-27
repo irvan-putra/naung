@@ -137,7 +137,7 @@ test('the bridge group is created once, and a saved one is never replaced silent
 // A core complete enough to boot: accounts appear as they are added, every account is configured,
 // and the public group and its invite are there from the first call. Nothing here is a copy of
 // dc.js; it is the other side of the RPC conversation.
-function bootedCore({ messages = {}, contacts = {}, chatInfo = {} } = {}) {
+function bootedCore({ messages = {}, contacts = {}, chatInfo = {}, env = {} } = {}) {
   const calls = [];
   const state = { accounts: [{ id: 1 }], transports: { 1: 'abcdef@nine.testrun.org', 2: 'ironman@nine.testrun.org', 3: 'deadpool@nine.testrun.org' }, sent: [] };
   const rpc = {
@@ -172,7 +172,7 @@ function bootedCore({ messages = {}, contacts = {}, chatInfo = {} } = {}) {
     createChatByContactId: async () => 88,
   };
   const core = { rpc, on: (event, cb) => { core.handlers = core.handlers || {}; core.handlers[event] = cb; }, handlers: {}, close: () => {} };
-  const made = instance({ env: { DC_DEMO_PUBLIC: '1' }, rpc });
+  const made = instance({ env: { DC_DEMO_PUBLIC: '1', ...env }, rpc });
   made.core = core;
   made.rpcCalls = calls;
   made.sent = state.sent;
@@ -796,4 +796,169 @@ test('a private message whose history cannot be read is answered with no history
   await dc.onIncoming(1, { msgId: 990, chatId: 9 });
   const reply = b.sent.filter((m) => m.chatId === 9).at(-1);
   assert.match(reply.text, /You said: hello/);
+});
+
+// --- The other side of arms the suite had only reached from one direction ------------------------
+
+test('a probe whose child fails twice is answered once, and a kill that throws is not fatal', async () => {
+  const handlers = {};
+  const child = { on: (name, cb) => { handlers[name] = cb; }, kill: () => { throw new Error('already gone'); } };
+  const { dc } = instance({ spawn: () => child });
+  const probe = dc.preflightBin('/nonexistent/deltachat-rpc-server');
+  handlers.error({ code: 'ENOENT' });
+  handlers.exit(1);
+  assert.equal(await probe, 'ENOENT', 'the first reason wins and the second event is ignored');
+});
+
+test('a probe error with no code is reported by its message', async () => {
+  const handlers = {};
+  const child = { on: (name, cb) => { handlers[name] = cb; }, kill: () => {} };
+  const { dc } = instance({ spawn: () => child });
+  const probe = dc.preflightBin('/bin/x');
+  handlers.error(new Error('spawn EACCES'));
+  assert.match(await probe, /spawn EACCES/);
+});
+
+test('a native data directory that is not absolute is refused when the module loads', () => {
+  const { spawnSync } = require('node:child_process');
+  const run = spawnSync(process.execPath, ['-e', "require('./dc')"], {
+    cwd: __dirname,
+    env: { ...process.env, NAUNG_NATIVE_TEST_DIR: 'relative/data' },
+    encoding: 'utf8',
+  });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /Native data directory must be private and outside served files/);
+});
+
+test('a saved main account the core no longer has stops the boot with the reason', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'naung-roles-'));
+  fs.mkdirSync(path.join(root, 'deltachat'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'deltachat', 'naung-character-roles.json'),
+    JSON.stringify({ version: 1, mainAccountId: 99, roles: {} }));
+  const rpc = {
+    getSystemInfo: async () => ({ deltachat_core_version: '2.69.0' }),
+    getAllAccounts: async () => [{ id: 2 }],
+    selectAccount: async () => null,
+  };
+  const env = {};
+  const dc = createDc({
+    store: { enabled: true, root, get: (k, f) => f, set: () => {} },
+    env,
+    existsSync: () => false,
+    process: { on() {}, env },
+    importRpcServer: async () => ({ startDeltaChat: async () => ({ rpc, on: () => {}, close: () => {} }) }),
+  });
+  await assert.rejects(() => dc.boot(), /Saved main bot account is missing/);
+});
+
+test('publishing before a core exists changes nothing', async () => {
+  const { dc } = instance();
+  await dc.publishIdentity();
+  assert.equal(dc.state.addr, null);
+  assert.equal(dc.state.invite, null);
+});
+
+test('an account the core gives no address for publishes no invite and stops the boot', async () => {
+  const b = bootedCore();
+  b.core.rpc.listTransports = async () => [];
+  await assert.rejects(() => b.dc.ensureBoot(), /Public group invite is unavailable/);
+  assert.equal(b.dc.state.addr, null);
+  assert.equal(b.dc.state.configured, false);
+});
+
+test('a store-disabled instance regenerates its invite and survives a group it cannot ensure', async () => {
+  const b = bootedCore();
+  await b.dc.ensureBoot();
+  b.store.enabled = false;
+  let generated = 0;
+  b.core.rpc.getChatSecurejoinQrCodeSvg = async () => { generated += 1; return ['https://i.delta.chat/#fresh', '<svg><g transform="translate(0,0)"><path d="M5,5h1"/></g></svg>']; };
+  b.core.rpc.getFullChatById = async () => { throw new Error('group gone'); };
+  await b.dc.publishIdentity();
+  assert.equal(generated, 1, 'the invite is generated, not restored, when nothing is stored');
+  assert.equal(b.dc.state.invite, 'https://i.delta.chat/#fresh');
+  assert.match(b.dc.state.inviteSvg, /scale\(/);
+});
+
+test('a relay with no actor, no matching marker and no send is refused each time', async () => {
+  const b = bootedCore();
+  await b.dc.ensureBoot();
+  assert.equal(await b.dc.bridge.relayOnce('k-unknown', 'text', 'marker', 'Hulk'), false, 'no such actor');
+  b.core.rpc.getMessageIds = async () => [1, 2];
+  b.core.rpc.getMessage = async () => null;
+  b.core.rpc.miscSendTextMessage = async () => 0;
+  assert.equal(await b.dc.bridge.relayOnce('k-nomarker', 'text', 'marker'), false, 'nothing to find and nothing sent');
+  assert.equal(await b.dc.bridge.relayToGroup('text', 'Hulk'), false, 'no such actor for a group relay');
+});
+
+test('a character account speaking outside its own chat is answered once, and an empty message is dropped', async () => {
+  const b = bootedCore({ messages: {
+    300: { id: 300, fromId: 9, text: '   ' },
+    301: { id: 301, fromId: 9, text: 'hello bot' },
+    101: { id: 101, fromId: 1, text: 'an earlier answer' },
+  } });
+  await b.dc.ensureBoot();
+  const baseline = b.sent.length;
+  await b.dc.onIncoming(1, { msgId: 300, chatId: 900 });
+  assert.equal(b.sent.length, baseline, 'an empty message is not answered');
+  await b.dc.onIncoming(2, { msgId: 301, chatId: 502 });
+  assert.equal(b.sent.length, baseline, 'the character chat is routed by the main account only');
+  b.core.rpc.getMessageIds = async () => [100, 101];
+  await b.dc.onIncoming(2, { msgId: 301, chatId: 900 });
+  assert.equal(b.sent.length, baseline + 1);
+  assert.match(b.sent.at(-1).text, /You said: hello bot/);
+});
+
+test('an ai reply that throws, and an enabled ai that answers nothing, both fall back to an echo', async () => {
+  const b = bootedCore({ messages: { 302: { id: 302, fromId: 9, text: 'still there?' } } });
+  await b.dc.ensureBoot();
+  b.core.rpc.getMessageIds = async () => [];
+  b.dc.fenrir.reply = async () => { throw new Error('boom'); };
+  await b.dc.onIncoming(1, { msgId: 302, chatId: 901 });
+  assert.match(b.sent.at(-1).text, /You said: still there\?/);
+  b.dc.fenrir.key = 'synthetic';
+  b.dc.fenrir.base = 'https://fenrir.invalid';
+  b.dc.fenrir.reply = async () => null;
+  await b.dc.onIncoming(1, { msgId: 302, chatId: 901 });
+  assert.match(b.sent.at(-1).text, /AI reply unavailable right now, echoing instead/);
+});
+
+test('a store-disabled instance forgets a failed boot so the next call tries again', async () => {
+  const made = instance({ startFails: true });
+  made.store.enabled = false;
+  await assert.rejects(() => made.dc.ensureBoot(), /core unavailable/);
+  await assert.rejects(() => made.dc.ensureBoot(), /core unavailable/);
+});
+
+test('escaping nothing yields nothing, and status survives a chat list that is not a list', async () => {
+  const b = bootedCore({ env: { NAUNG_OWNER_CONTACT_INVITE: 'https://i.delta.chat/#owner' } });
+  await b.dc.ensureBoot();
+  assert.equal(b.dc.esc(null), '');
+  assert.equal(b.dc.esc(undefined), '');
+  b.core.rpc.getChatlistEntries = async () => null;
+  const s = await b.dc.status();
+  assert.equal(s.chatCount, 0);
+  assert.equal(s.ownerAutoAddPending, true);
+});
+
+test('a chat item with no name and a contact with no name fall back to the id', async () => {
+  const b = bootedCore();
+  await b.dc.ensureBoot();
+  b.core.rpc.getChatlistItemsByEntries = async () => ({ 42: { kind: 'ChatListItem' } });
+  const chats = await b.dc.listChats();
+  assert.equal(chats.chats[0].name, 'Chat 42');
+  b.core.rpc.getContact = async () => ({});
+  b.core.rpc.getMessage = async (accountId, id) => ({ id, fromId: 9 });
+  const read = await b.dc.readChat(42);
+  assert.equal(read.messages[0].from, '#9');
+  assert.equal(read.messages[0].text, '');
+});
+
+test('the pages show the invite once it exists, and a failed group delivery', async () => {
+  const b = bootedCore();
+  await b.dc.ensureBoot();
+  const page = b.dc.statusPage({ ...(await b.dc.status()) });
+  assert.match(page, /Join the public Delta Chat group/);
+  const home = b.dc.homePage({ configured: true, botAddress: 'abcdef@nine.testrun.org', invite: b.dc.state.invite }, null, null, null,
+    { messages: [{ from: 'Ann', time: '10:00', text: 'hi', delivery: 'failed' }] });
+  assert.match(home, /Group delivery failed/);
 });
