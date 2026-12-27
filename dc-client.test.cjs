@@ -637,6 +637,31 @@ test('a configured owner invite adds the owner, and a bad one is retried rather 
   assert.notEqual(bad.dc.state.ownerAutoAdded, true);
 });
 
+test('status, the chat list and a chat read each survive a core that refuses to answer', async () => {
+  const b = bootedCore();
+  const { dc } = b;
+  await dc.ensureBoot();
+  const failing = async () => { throw new Error('core refused'); };
+  b.core.rpc.getChatlistEntries = failing;
+  b.core.rpc.getChatlistItemsByEntries = failing;
+  b.core.rpc.getMessageIds = failing;
+  b.core.rpc.getMessage = failing;
+  b.core.rpc.getContact = failing;
+
+  const s = await dc.status();
+  assert.equal(s.chatCount, 0, 'an unreadable chat list counts as none, not as a crash');
+
+  const chats = await dc.listChats();
+  assert.deepEqual(chats, { chats: [] }, 'and the list is empty rather than an error');
+
+  b.core.rpc.getBasicChatInfo = async () => ({ name: 'Visitors #abcdef', isEncrypted: false });
+  const read = await dc.readChat(42);
+  assert.deepEqual(read.messages, [], 'unreadable messages are left out, not thrown');
+
+  b.core.rpc.getBasicChatInfo = failing;
+  await assert.rejects(() => dc.readChat(42), /core refused/, 'the chat itself is not optional');
+});
+
 
 test('an incoming message whose lookups fail is dropped quietly, and a group that cannot be created is reported', async () => {
   const b = bootedCore({ messages: { 950: { id: 950, fromId: 2, text: 'hello', isInfo: false } } });
