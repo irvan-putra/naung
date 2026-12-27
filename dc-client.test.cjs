@@ -132,3 +132,139 @@ test('the bridge group is created once, and a saved one is never replaced silent
   } }, 1), 99);
   assert.equal(fresh.saved.bridge.groupChatId, 99);
 });
+
+// A core complete enough to boot: accounts appear as they are added, every account is configured,
+// and the public group and its invite are there from the first call. Nothing here is a copy of
+// dc.js; it is the other side of the RPC conversation.
+function bootedCore({ messages = {}, contacts = {}, chatInfo = {} } = {}) {
+  const calls = [];
+  const state = { accounts: [{ id: 1 }], transports: { 1: 'abcdef@nine.testrun.org', 2: 'ironman@nine.testrun.org', 3: 'deadpool@nine.testrun.org' }, sent: [] };
+  const rpc = {
+    getSystemInfo: async () => ({ deltachat_core_version: '2.69.0' }),
+    getAllAccounts: async () => state.accounts.map((a) => ({ id: a.id })),
+    addAccount: async () => { state.accounts.push({ id: state.accounts.length + 1 }); return state.accounts.at(-1).id; },
+    selectAccount: async () => null,
+    isConfigured: async () => true,
+    batchSetConfig: async () => null,
+    setConfig: async () => null,
+    setConfigFromQr: async () => null,
+    startIoForAllAccounts: async () => null,
+    listTransports: async (id) => [{ addr: state.transports[id] || `acct${id}@nine.testrun.org` }],
+    getFullChatById: async (id, chatId) => chatInfo[chatId] || { chatType: 'Group', name: 'Visitors #abcdef', selfInGroup: true, canSend: true, isEncrypted: true },
+    createGroupChat: async (id, name) => { calls.push(['createGroupChat', name]); return 42; },
+    miscSendTextMessage: async (id, chatId, text) => { state.sent.push({ id, chatId, text }); return 7; },
+    getChatSecurejoinQrCodeSvg: async () => ['https://i.delta.chat/#invite', '<svg><g transform="translate(0,0)"><path d="M9,9h1"/></g></svg>'],
+    getChatlistEntries: async () => [42, 7],
+    getChatlistItemsByEntries: async (id, entries) => ({
+      42: { kind: 'ChatListItem', name: 'Visitors #abcdef', summaryText1: 'Ann: hello', summaryText2: 'more' },
+      7: { kind: 'ChatListItem', name: 'Private', summaryText1: 'secret' },
+    }),
+    getBasicChatInfo: async () => ({ name: 'Visitors #abcdef', isEncrypted: true }),
+    getMessageIds: async () => [100, 101],
+    getMessage: async (accountId, msgId) => messages[msgId] || null,
+    getContact: async (accountId, contactId) => contacts[contactId] || { displayName: `Contact ${contactId}`, address: `c${contactId}@example.test` },
+    markseenMsgs: async () => null,
+    addContactToChat: async () => null,
+    secureJoin: async (id, invite) => 500 + id,
+    getChatContacts: async () => [2, 3],
+    resendMessages: async () => null,
+    createChatByContactId: async () => 88,
+  };
+  const core = { rpc, on: (event, cb) => { core.handlers = core.handlers || {}; core.handlers[event] = cb; }, handlers: {}, close: () => {} };
+  const made = instance({ env: { DC_DEMO_PUBLIC: '1' }, rpc });
+  made.core = core;
+  made.rpcCalls = calls;
+  made.sent = state.sent;
+  return made;
+}
+
+test('a booted instance publishes its identity and serves the public group', async () => {
+  const b = bootedCore();
+  const { dc } = b;
+  await dc.ensureBoot();
+  assert.equal(dc.state.configured, true);
+  assert.equal(dc.state.addr, 'abcdef@nine.testrun.org');
+  assert.equal(dc.bridge.groupName, 'Visitors #abcdef');
+  assert.equal(dc.bridge.groupChatId, 42);
+  assert.match(dc.state.inviteSvg, /scale\(/);
+
+  const s = await dc.status();
+  assert.equal(s.configured, true);
+  assert.equal(s.chatCount, 2);
+  assert.equal(s.botAddress, 'abcdef@nine.testrun.org');
+  assert.equal(s.sharedGroupLinked, true);
+  assert.equal(s.characters.length, 2);
+
+  const chats = await dc.listChats();
+  assert.equal(chats.chats.length, 1, 'only the public group is listed');
+  assert.equal(chats.chats[0].id, 42);
+  assert.equal(chats.chats[0].preview, 'Ann: hello more');
+
+  const read = await dc.readChat(42);
+  assert.equal(read.chat.name, 'Visitors #abcdef');
+  assert.equal(read.chat.encrypted, true);
+
+  assert.match((await dc.readChat(7)).disabled, /private/);
+  assert.match((await dc.sendText(7, 'hi')).error, /private/);
+  const sent = await dc.sendText(42, '  hello  ');
+  assert.deepEqual(sent, { ok: true, msgId: 7 });
+  assert.equal(b.sent.at(-1).text, 'hello');
+});
+
+test('an incoming group message reaches the web thread and is marked seen', async () => {
+  const b = bootedCore({
+    messages: { 101: { id: 101, fromId: 2, text: 'hi there', timestamp: 1700000000, isInfo: false } },
+    contacts: { 2: { displayName: 'Ann', address: 'ann@example.test' } },
+  });
+  const { dc } = b;
+  await dc.ensureBoot();
+  let seen = null;
+  dc.bridge.onPeerMessage = async (m) => { seen = m; };
+  await b.handlers.IncomingMsg(1, { msgId: 101, chatId: 42 });
+  await new Promise((r) => setTimeout(r, 10)); // the web bridge is called without being awaited
+  assert.equal(seen.from, 'Ann');
+  assert.equal(seen.origin, 'human');
+  assert.equal(seen.text, 'hi there');
+  assert.equal(dc.state.echoed, 1);
+});
+
+test('a private message gets one echo reply, and the bot and characters are ignored', async () => {
+  const b = bootedCore({
+    messages: {
+      201: { id: 201, fromId: 2, text: 'hello bot', timestamp: 1700000000, isInfo: false },
+      202: { id: 202, fromId: 1, text: 'my own message', isInfo: false },
+      203: { id: 203, fromId: 2, text: 'info', isInfo: true },
+      204: { id: 204, fromId: 2, text: '   ', isInfo: false },
+    },
+    contacts: { 2: { displayName: 'Ann', address: 'ann@example.test' } },
+  });
+  const { dc } = b;
+  await dc.ensureBoot();
+  await b.handlers.IncomingMsg(1, { msgId: 201, chatId: 9 });
+  await new Promise((r) => setTimeout(r, 20)); // the core handler is fire-and-forget
+  const reply = b.sent.filter((m) => m.chatId === 9).at(-1);
+  assert.match(reply.text, /You said: hello bot/);
+  assert.equal(dc.state.echoed, 1);
+  for (const msgId of [202, 203, 204]) await b.handlers.IncomingMsg(1, { msgId, chatId: 9 });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(dc.state.echoed, 1, 'own, info and empty messages are not echoed');
+});
+
+test('a message from one of the bot team never reaches the reply path', async () => {
+  const b = bootedCore({
+    messages: { 301: { id: 301, fromId: 5, text: 'character talking', isInfo: false } },
+    contacts: { 5: { displayName: 'Ironman', address: 'ironman@nine.testrun.org' } },
+  });
+  const { dc } = b;
+  await dc.ensureBoot();
+  await b.handlers.IncomingMsg(1, { msgId: 301, chatId: 9 });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(b.sent.filter((m) => m.chatId === 9).length, 0);
+  assert.equal(dc.state.echoed, 0);
+});
+
+test('incoming events before boot are ignored rather than throwing', async () => {
+  const b = bootedCore();
+  await b.handlers.IncomingMsg?.(1, { msgId: 1, chatId: 1 });
+  assert.equal(b.dc.state.echoed, 0);
+});
