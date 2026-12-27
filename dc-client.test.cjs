@@ -609,3 +609,30 @@ test('the pages are reported as still setting up before the account is configure
   assert.match((await b.dc.readChat(1)).disabled, /still being set up/);
   assert.match((await b.dc.sendText(1, 'hello')).error, /still being set up/);
 });
+
+test('a configured owner invite adds the owner, and a bad one is retried rather than thrown', async () => {
+  const ownerLink = 'https://i.delta.chat/#' + 'A'.repeat(40) + '&a=owner%40nine.testrun.org';
+  const added = [];
+  const good = instance({
+    env: { NAUNG_OWNER_CONTACT_INVITE: ownerLink },
+    rpc: coreWith({
+      secureJoin: async () => 77,
+      getChatContacts: async (accountId, chatId) => (chatId === 77 ? [2] : [2]),
+      getContact: async () => ({ isKeyContact: true, e2eeAvail: true }),
+      addContactToChat: async (accountId, chatId, contactId) => { added.push(contactId); },
+    }),
+  });
+  await good.dc.ensureBoot();
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(good.dc.state.ownerAutoAdded, true);
+  assert.equal(good.dc.state.ownerAutoAddPending, false);
+
+  const bad = instance({
+    env: { NAUNG_OWNER_CONTACT_INVITE: 'https://i.delta.chat/#short' },
+    rpc: coreWith(),
+  });
+  await bad.dc.ensureBoot();
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(bad.dc.state.ownerAutoAddPending, true, 'a bad invite is recorded as pending, not thrown');
+  assert.notEqual(bad.dc.state.ownerAutoAdded, true);
+});
