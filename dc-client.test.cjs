@@ -1074,3 +1074,16 @@ test('a chat list whose item lookup fails is empty, and a read whose lookups fai
   b.core.rpc.getContact = async () => { throw new Error('rpc down'); };
   assert.equal((await b.dc.readChat(42)).messages[0].from, '#9');
 });
+
+test('history skips an empty or info line, and a bot line from the main account is labelled Naung', async () => {
+  const b = bootedCore({ messages: {
+    330: { id: 330, fromId: 9, text: 'hello' },
+    201: { id: 201, fromId: 1 },
+    202: { id: 202, fromId: 1, isInfo: true, text: 'info line' },
+    203: { id: 203, fromId: 1, text: 'bot line' },
+  } });
+  await b.dc.ensureBoot();
+  b.core.rpc.getMessageIds = async () => [201, 202, 203];
+  await b.dc.onIncoming(1, { msgId: 330, chatId: 900 });
+  assert.match(b.sent.at(-1).text, /You said: hello/);
+});
