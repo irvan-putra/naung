@@ -313,12 +313,6 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify(store.get('historicalArchive', null) || { capturedAt: null, records: [] }));
     return;
   }
-  if (path === '/history') {
-    const html = dc.shell('Historical public chat', require('./history-seed').render(store.get('historicalArchive',null)));
-    res.writeHead(200, { 'content-type':'text/html; charset=utf-8', 'cache-control':'no-store', ...(req.headers.origin ? publicReadCorsHeaders(req.headers.origin) : {}) });
-    res.end(html);
-    return;
-  }
   if (path === '/api/server-info') {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify(serverInfo(req), null, 2));

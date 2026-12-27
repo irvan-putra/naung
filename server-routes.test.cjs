@@ -420,11 +420,18 @@ test('the history endpoints answer with the archive and its cors headers', async
     const api = await s.get('/api/history');
     assert.equal(api.status, 200);
     assert.equal(api.headers.get('cache-control'), 'no-store');
-    const page = await s.get('/history', { redirect: 'manual' });
-    assert.equal(page.status, 301, 'a GET is redirected to the published page');
-    // The HTML branch cannot be reached from outside: GET is redirected before it and any other
-    // method is refused as a read-only path. Asserted as it behaves, not as it reads.
-    assert.equal((await s.get('/history', { method: 'POST', body: '' })).status, 405);
+    // Proof that the HTML branch was unreachable, kept after its deletion: every method on the path
+    // is either the redirect or a refusal, and nothing ever answers with a page. If someone removes
+    // the redirect from the map above, this test fails and the branch is needed again.
+    const methods = ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'];
+    for (const method of methods) {
+      const res = await s.get('/history', { method, redirect: 'manual', body: method === 'GET' || method === 'HEAD' ? undefined : '' });
+      if (method === 'GET') assert.equal(res.status, 301, 'GET /history');
+      // 405 for the read-only refusal, 403 for a preflight without an allowed origin.
+      else assert.ok([301, 403, 405].includes(res.status), `${method} /history answered ${res.status}`);
+      assert.notEqual(res.status, 200, `${method} /history served a page`);
+    }
+    assert.equal((await s.get('/history/', { redirect: 'manual' })).status, 301);
   } finally { await s.close(); }
 });
 
