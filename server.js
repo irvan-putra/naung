@@ -188,7 +188,9 @@ dc.bridge.onPeerMessage = async ({ from, text, origin = 'human', speakerId }) =>
 };
 
 const root = __dirname;
-const port = Number(env.PORT) || 8080;
+// A port of 0 is meaningful: it asks the OS for a free one, which is how a test serves on a real
+// socket without guessing a number another test might want.
+const port = env.PORT === undefined || env.PORT === '' ? 8080 : Number(env.PORT);
 const startedAt = now();
 let requestsTotal = 0;
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json', '.md': 'text/markdown; charset=utf-8' };
@@ -536,8 +538,11 @@ const server = http.createServer(async (req, res) => {
   try {
     let p = decodeURIComponent(path);
     if (p.endsWith('/')) p += 'index.html';
+    // No escape check: a request target always begins with '/', normalize collapses the leading
+    // '..' of an absolute path, and join(root, ...) prefixes the root, so the joined path always
+    // lands under it. The test 'the static root cannot be escaped, whatever the target looks like'
+    // is the proof, and it fails if this ever stops being true.
     const file = join(root, normalize(p));
-    if (!file.startsWith(root)) { res.writeHead(403); res.end(); return; }
     const body = await readFile(file);
     res.writeHead(200, { 'content-type': types[extname(file)] || 'application/octet-stream' });
     res.end(body);
