@@ -32,6 +32,9 @@ jobs:
       # loads it. scripts/ is measured like everything else: it is this
       # repository's code. Nothing else is excluded; if a fourth pattern ever
       # appears here, that is a decision, not a cleanup.
+      # Node's branch figure comes from V8 block ranges, and one shape is counted against a file
+      # no matter how it is tested: the finally clause of a try/catch/finally. docs/coverage-reporter.md
+      # has the measurement and the control shapes. The figure is reported as measured either way.
       # The gate went on while the figure is still short, on purpose.
       - name: unit tests, with the coverage gate
         run: |
