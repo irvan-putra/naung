@@ -630,3 +630,43 @@ test('a deployment that sets its own public base gets that base in the provider 
     assert.match(body.callbacks.finish, /^https:\/\/demo\.example\/pay\?order_id=/);
   } finally { h.restore(); }
 });
+test('the pay page says its stock is stored privately when the session has a data directory', () => {
+  const h = loadWithShop({ items: [item()], orders: [], inventory: [['stark-holo', { stock: 5, reserved: 0 }]], paidEvents: [] });
+  try {
+    const page = h.pay.payPage((title, body) => title + '|' + body);
+    assert.match(page, /Stock, orders and reservations use private storage/);
+  } finally { h.restore(); }
+});
+test('a public order without an item has no stock to report', async () => {
+  const h = load({ fetchImpl: provider() });
+  try {
+    const shaped = h.pay.publicOrder({ orderId: 'NAUNGDEMO-1-abcdef', itemName: 'Holo', amount: 25000, state: 'paid', providerStatus: 'settlement', updatedAt: 1 });
+    assert.equal(shaped.stockRemaining, null);
+    assert.equal(shaped.stockApplied, false);
+    const real = await h.pay.createOrder('stark-holo');
+    assert.equal(h.pay.publicOrder(real).stockRemaining, 24);
+  } finally { h.restore(); }
+});
+test('a status check inside the cache window answers from what is already known', async () => {
+  let reads = 0;
+  const h = load({ fetchImpl: provider({ status: (id) => { reads += 1; return new Response(JSON.stringify({ transaction_status: 'pending', gross_amount: '25000.00', order_id: id, currency: 'IDR' }), { status: 200 }); } }) });
+  try {
+    const o = await h.pay.createOrder('stark-holo');
+    await h.pay.refreshStatus(o);
+    const afterFirst = reads;
+    await h.pay.refreshStatus(o);
+    assert.equal(reads, afterFirst, 'a second check inside the window does not reach the provider');
+    await h.pay.refreshStatus(o, { force: true });
+    assert.equal(reads, afterFirst + 1, 'a forced check does');
+  } finally { h.restore(); }
+});
+test('buying a visitor listing answers without a seller line', async () => {
+  const h = load({ fetchImpl: provider() });
+  try {
+    const listed = await h.pay.marketCommand('/sell Demo lantern | 5000 | 2');
+    const id = listed.match(/listing-[0-9a-f]{6}/)[0];
+    const text = await h.pay.marketCommand('/buy ' + id);
+    assert.doesNotMatch(text, /\(bot\):/, 'a visitor listing has no seller bot to name');
+    assert.match(text, /Sandbox checkout for Demo listing: Demo lantern \(not real\), one unit, Rp5\.000/);
+  } finally { h.restore(); }
+});
