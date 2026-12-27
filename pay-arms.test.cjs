@@ -493,3 +493,101 @@ test('the shop and sell text follow the storage the session has', async () => {
     assert.match(await persistent.pay.marketCommand('/sell Another item | 5000 | 2'), /Listing uses private storage/);
   } finally { persistent.restore(); }
 });
+test('a successful /buy answers with the checkout link, the price and the seller pitch', async () => {
+  const h = load({ fetchImpl: provider() });
+  try {
+    const text = await h.pay.marketCommand('/buy stark-holo');
+    assert.match(text, /Sandbox checkout for Holo-Desk Companion, one unit, Rp25\.000/);
+    assert.match(text, /\/pay\?order_id=NAUNGDEMO-/);
+    assert.match(text, /Ironman \(bot\):/, 'the seller is named with its pitch');
+    assert.match(text, /Never put card\/wallet details in chat/);
+  } finally { h.restore(); }
+});
+test('a checkout is handed out once and never for a final or unknown order', async () => {
+  const h = load({ fetchImpl: provider() });
+  try {
+    const o = await h.pay.createOrder('stark-holo');
+    const handed = h.pay.checkoutOrder(o.orderId);
+    assert.equal(handed.token, 'fake-token');
+    assert.equal(handed.redirectUrl, 'https://example.test/pay');
+    assert.match(h.pay.checkoutOrder('NAUNGDEMO-9-abcdef').error, /No pending checkout/);
+    h.pay.handleNotification(signed(o, 'settlement'));
+    assert.match(h.pay.checkoutOrder(o.orderId).error, /No pending checkout/, 'a paid order has no checkout to hand out');
+  } finally { h.restore(); }
+});
+
+test('a pages checkout asks the provider to return to the pages site', async () => {
+  let body;
+  const h = load({ fetchImpl: provider({ snap: async (url, opts) => { body = JSON.parse(opts.body); return new Response(JSON.stringify({ token: 'tok', redirect_url: 'https://example.test/pay' }), { status: 200 }); } }) });
+  try {
+    const o = await h.pay.createOrder('stark-holo', { returnToPages: true });
+    assert.equal(o.state, 'awaiting_payment');
+    assert.match(body.callbacks.finish, /^https:\/\/vanipy\.com\/naung\/\?order_id=NAUNGDEMO-/);
+    assert.match(body.callbacks.error, /^https:\/\/vanipy\.com\/naung\/\?order_id=NAUNGDEMO-/);
+    assert.match(body.callbacks.pending, /^https:\/\/vanipy\.com\/naung\/\?order_id=NAUNGDEMO-/);
+    assert.match(body.gopay.callback_url, /^https:\/\/vanipy\.com\/naung\/\?order_id=/);
+  } finally { h.restore(); }
+  const plain = load({ fetchImpl: provider({ snap: async (url, opts) => { body = JSON.parse(opts.body); return new Response(JSON.stringify({ token: 'tok' }), { status: 200 }); } }) });
+  try {
+    await plain.pay.createOrder('stark-holo');
+    assert.match(body.callbacks.error, /result=error$/);
+    assert.match(body.callbacks.pending, /result=pending$/);
+  } finally { plain.restore(); }
+});
+
+test('/market is the same as /shop', async () => {
+  const h = load({ fetchImpl: provider() });
+  try {
+    const shop = await h.pay.marketCommand('/shop');
+    const market = await h.pay.marketCommand('/market');
+    assert.equal(market, shop);
+  } finally { h.restore(); }
+});
+test('a notification with no status code and a failure with no message still resolve', async () => {
+  const h = load({ fetchImpl: provider() });
+  try {
+    const o = await h.pay.createOrder('stark-holo');
+    const body = { order_id: o.orderId, gross_amount: String(o.amount) + '.00', transaction_status: 'pending' };
+    body.signature_key = crypto.createHash('sha512').update(body.order_id + '' + body.gross_amount + 'server-key').digest('hex');
+    assert.deepEqual(h.pay.handleNotification(body), { ok: true, known: true }, 'a missing status code is signed as an empty string');
+  } finally { h.restore(); }
+  const failing = load({ fetchImpl: provider({ snap: async () => { throw 'provider down'; } }) });
+  try {
+    const o = await failing.pay.createOrder('stark-holo');
+    assert.equal(o.state, 'failed');
+    assert.match(o.providerStatus, /provider down/);
+  } finally { failing.restore(); }
+});
+
+test('a recovered lookup fills in what the provider leaves out, and a second read is cached', async () => {
+  let reads = 0;
+  const h = load({ fetchImpl: provider({ status: () => { reads += 1; return new Response(JSON.stringify({ transaction_status: 'settlement' }), { status: 200 }); } }) });
+  try {
+    const first = await h.pay.lookupProvider('NAUNGDEMO-4-abcdef');
+    assert.equal(first.orderId, 'NAUNGDEMO-4-abcdef', 'the asked-for id stands in for a missing one');
+    assert.equal(first.amount, 0);
+    assert.equal(first.state, 'paid');
+    assert.equal(reads, 1);
+    const second = await h.pay.lookupProvider('NAUNGDEMO-4-abcdef');
+    assert.deepEqual(second, first);
+    assert.equal(reads, 1, 'the second read comes from the cache');
+  } finally { h.restore(); }
+});
+test('a sold-out item is refused before anything is reserved', () => {
+  const pending = { orderId: 'NAUNGDEMO-6-abcdef', itemId: 'stark-holo', itemName: 'Holo', amount: 25000, state: 'awaiting_payment', reserved: true, stockApplied: false, token: 't', redirectUrl: 'https://example.test/pay', providerStatus: 'pending', updatedAt: 1 };
+  const h = loadWithShop({ items: [item()], orders: [['NAUNGDEMO-6-abcdef', pending]], inventory: [['stark-holo', { stock: 1, reserved: 1 }]], paidEvents: [] });
+  try {
+    return h.pay.createOrder('stark-holo').then((out) => {
+      assert.match(out.error, /sold out/);
+      assert.equal(h.pay.catalog()[0].available, 0);
+      assert.equal(h.pay.orders.size, 1, 'nothing new was created');
+    }).finally(() => h.restore());
+  } catch (err) { h.restore(); throw err; }
+});
+
+test('reconciling does nothing when payments are not configured', async () => {
+  const h = load({ vars: { MIDTRANS_SERVER_KEY: undefined, MIDTRANS_CLIENT_KEY: undefined }, fetchImpl: provider() });
+  try {
+    assert.equal(await h.pay.reconcilePending(), undefined);
+  } finally { h.restore(); }
+});
