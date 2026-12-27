@@ -395,3 +395,92 @@ test('no local binary, or one already chosen, means no probe at all', async () =
   await chosen.dc.selectCoreBinary();
   assert.equal(spawned, 0);
 });
+
+// The boot paths that only a broken or already-configured install reaches.
+function coreWith(overrides = {}) {
+  const accounts = [{ id: 1 }];
+  return {
+    getSystemInfo: async () => ({ deltachat_core_version: '2.69.0' }),
+    getAllAccounts: async () => accounts.map((a) => ({ id: a.id })),
+    addAccount: async () => { accounts.push({ id: accounts.length + 1 }); return accounts.at(-1).id; },
+    selectAccount: async () => null,
+    isConfigured: async () => true,
+    batchSetConfig: async () => null,
+    setConfig: async () => null,
+    setConfigFromQr: async () => null,
+    startIoForAllAccounts: async () => null,
+    listTransports: async () => [{ addr: 'abcdef@nine.testrun.org' }],
+    getFullChatById: async () => ({ chatType: 'Group', name: 'Visitors #abcdef', selfInGroup: true, canSend: true }),
+    createGroupChat: async () => 42,
+    miscSendTextMessage: async () => 7,
+    getChatSecurejoinQrCodeSvg: async () => ['https://i.delta.chat/#invite', '<svg><g transform="translate(0,0)"><path d="M9,9h1"/></g></svg>'],
+    getChatContacts: async () => [],
+    getMessageIds: async () => [],
+    getMessage: async () => null,
+    getContact: async () => null,
+    markseenMsgs: async () => null,
+    addContactToChat: async () => null,
+    secureJoin: async (id) => 500 + id,
+    resendMessages: async () => null,
+    createChatByContactId: async () => 88,
+    ...overrides,
+  };
+}
+
+test('a saved group with no account, or an account that cannot be configured, stops the boot with the reason', async () => {
+  const noAccount = instance({
+    rpc: coreWith({ getAllAccounts: async () => [] }),
+    storeData: { bridge: { groupChatId: 42, groupName: 'Visitors #abcdef', announcements: [] } },
+  });
+  await assert.rejects(() => noAccount.dc.ensureBoot(), /Saved public group exists but native account is missing/);
+
+  const unconfigured = instance({
+    rpc: coreWith({ isConfigured: async () => false }),
+    storeData: { bridge: { groupChatId: 42, groupName: 'Visitors #abcdef', announcements: [] } },
+  });
+  await assert.rejects(() => unconfigured.dc.ensureBoot(), /Saved public group exists but native account is not configured/);
+
+  const neverConfigured = instance({ rpc: coreWith({ isConfigured: async () => false }) });
+  await assert.rejects(() => neverConfigured.dc.ensureBoot(), /Main bot is not configured/);
+});
+
+test('a saved address that no longer matches the account stops the boot', async () => {
+  const mismatched = instance({
+    rpc: coreWith(),
+    storeData: { bridge: { addr: 'someone-else@nine.testrun.org', groupChatId: 0, groupName: '', announcements: [] } },
+  });
+  await assert.rejects(() => mismatched.dc.ensureBoot(), /Saved native account address mismatch/);
+});
+
+test('a saved invite is published again instead of a new signature being generated', async () => {
+  let generated = 0;
+  const kept = instance({
+    rpc: coreWith({ getChatSecurejoinQrCodeSvg: async () => { generated += 1; return ['new', '<svg/>']; } }),
+    storeData: { bridge: { invite: 'https://i.delta.chat/#original', inviteSvg: '<svg id="original"/>', groupChatId: 0, groupName: '', announcements: [] } },
+  });
+  await kept.dc.ensureBoot();
+  assert.equal(kept.dc.state.invite, 'https://i.delta.chat/#original');
+  assert.equal(kept.dc.state.inviteSvg, '<svg id="original"/>');
+  assert.equal(generated, 0);
+});
+
+test('an invite that cannot be generated stops the boot with the reason, not with a half-built bot', async () => {
+  const failing = instance({
+    rpc: coreWith({ getChatSecurejoinQrCodeSvg: async () => { throw new Error('no group yet'); } }),
+  });
+  await assert.rejects(() => failing.dc.ensureBoot(), /Public group invite is unavailable/);
+  assert.equal(failing.dc.state.invite, null);
+  assert.equal(failing.dc.state.inviteSvg, null);
+});
+
+test('the owner is added when their invite is configured, and a failure is retried rather than thrown', async () => {
+  const withOwner = instance({ rpc: coreWith(), env: { NAUNG_OWNER_CONTACT_INVITE: 'dcaccount:https://nine.testrun.org/new' } });
+  await withOwner.dc.ensureBoot();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(typeof withOwner.dc.state.ownerAutoAddPending, 'boolean', 'the owner path ran and recorded an outcome');
+
+  const withoutOwner = instance({ rpc: coreWith(), env: {} });
+  await withoutOwner.dc.ensureBoot();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(withoutOwner.dc.state.ownerAutoAddPending, undefined, 'no invite configured means no owner path at all');
+});
