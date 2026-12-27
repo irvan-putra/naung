@@ -155,3 +155,40 @@ test('the character team waits for the group join instead of assuming it', async
   assert.equal(team.forAccount(3).name, 'Deadpool');
   assert.equal(team.forAccount(999), null);
 });
+
+test('the owner add waits for the key exchange and gives up with a reason', async () => {
+  const { addConfiguredOwner } = require('./owner-group');
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn) => { fn(); return 0; };
+  const link = 'https://i.delta.chat/#' + 'B'.repeat(40) + '&a=owner%40nine.testrun.org';
+  assert.equal(await addConfiguredOwner({}, 1, 42, ''), false, 'no invite means nothing to do');
+  await assert.rejects(
+    () => addConfiguredOwner({ secureJoin: async () => 7, getChatContacts: async () => [1] }, 1, 42, link),
+    /did not resolve to one private contact/,
+  );
+  await assert.rejects(
+    () => addConfiguredOwner({ secureJoin: async () => 7, getChatContacts: async () => [2, 3] }, 1, 42, link),
+    /did not resolve to one private contact/,
+  );
+  await assert.rejects(
+    () => addConfiguredOwner({ secureJoin: async () => 7, getChatContacts: async () => [2], getContact: async () => ({ isKeyContact: false }) }, 1, 42, link),
+    /key exchange is still pending/,
+  );
+  await assert.rejects(
+    () => addConfiguredOwner({
+      secureJoin: async () => 7,
+      getChatContacts: async (accountId, chatId) => (chatId === 42 ? [] : [2]),
+      getContact: async () => ({ isKeyContact: true, e2eeAvail: true }),
+      addContactToChat: async () => null,
+    }, 1, 42, link),
+    /did not take effect/,
+  );
+  const done = await addConfiguredOwner({
+      secureJoin: async () => 7,
+      getChatContacts: async (accountId, chatId) => (chatId === 42 ? [2] : [2]),
+      getContact: async () => ({ isKeyContact: true, e2eeAvail: true }),
+      addContactToChat: async () => null,
+    }, 1, 42, link);
+  globalThis.setTimeout = realSetTimeout;
+  assert.equal(done, true);
+});
