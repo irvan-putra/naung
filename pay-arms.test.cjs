@@ -620,3 +620,13 @@ test('a correctly signed notification for an order this session never had is acc
     assert.deepEqual(h.pay.handleNotification(body), { ok: true, known: false });
   } finally { h.restore(); }
 });
+test('a deployment that sets its own public base gets that base in the provider callbacks', async () => {
+  let body;
+  const h = load({ vars: { MIDTRANS_SERVER_KEY: 'server-key', MIDTRANS_CLIENT_KEY: 'client-key', PUBLIC_BASE_URL: 'https://demo.example/' }, fetchImpl: provider({ snap: async (url, opts) => { body = JSON.parse(opts.body); return new Response(JSON.stringify({ token: 'tok' }), { status: 200 }); } }) });
+  try {
+    await h.pay.createOrder('stark-holo');
+    assert.match(body.callbacks.error, /^https:\/\/demo\.example\/pay\?order_id=/);
+    assert.match(body.callbacks.pending, /result=pending$/);
+    assert.match(body.callbacks.finish, /^https:\/\/demo\.example\/pay\?order_id=/);
+  } finally { h.restore(); }
+});
