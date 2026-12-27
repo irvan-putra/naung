@@ -8,6 +8,7 @@ const { createServer } = require('./server');
 
 const allowedOrigin = 'https://vanipy.com';
 
+const flush = async (n = 4) => { for (let i = 0; i < n; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
 async function serve(overrides = {}, options = {}) {
   let clock = 0;
   const dc = {
@@ -52,7 +53,7 @@ async function serve(overrides = {}, options = {}) {
     dc, pay, store,
     env: { PORT: '0' },
     now: () => (clock += 5000),
-    setInterval: () => ({ unref() {} }),
+    setInterval: options.setInterval || (() => ({ unref() {} })),
     bootstrap: false,
   });
   app.start();
@@ -978,5 +979,120 @@ test('the public thread keeps only its newest hundred messages', async () => {
     const listed = await s.get('/api/visitor/messages');
     const body = await listed.json();
     assert.ok(body.messages.length > 0 && body.messages.length <= 20);
+  } finally { await s.close(); }
+});
+test('the startup shop publishes once, then only welcomes newcomers', async () => {
+  const timers = [];
+  const relays = [];
+  let replays = 0;
+  const s = await serve({
+    bridge: {
+      onPeerMessage: null,
+      relayToGroup: async () => true,
+      publicAudience: async () => [2, 3],
+      sendPublicHistoryToNewcomer: async () => true,
+      replayPublicHistory: async () => { replays += 1; return true; },
+      relayOnce: async (key, text, marker, persona) => { relays.push([key, persona]); return true; },
+    },
+  }, { setInterval: (fn) => { timers.push(fn); return { unref() {} }; } });
+  try {
+    assert.ok(timers.length >= 1);
+    await timers[0](); await flush();
+    assert.equal(relays.length, 3, 'the three startup messages are relayed');
+    assert.deepEqual(relays.map(([, persona]) => persona), [null, 'Deadpool', 'Ironman']);
+    assert.equal(replays, 1);
+    await timers[0](); await flush();
+    assert.equal(relays.length, 3, 'the startup messages are not relayed twice');
+  } finally { await s.close(); }
+});
+
+test('a startup publish waits for a human audience before relaying anything', async () => {
+  const timers = [];
+  const relays = [];
+  const s = await serve({
+    bridge: {
+      onPeerMessage: null,
+      relayToGroup: async () => true,
+      publicAudience: async () => [],
+      sendPublicHistoryToNewcomer: async () => true,
+      replayPublicHistory: async () => true,
+      relayOnce: async (key) => { relays.push(key); return true; },
+    },
+  }, { setInterval: (fn) => { timers.push(fn); return { unref() {} }; } });
+  try {
+    await timers[0](); await flush();
+    await timers[0](); await flush();
+    assert.equal(relays.length, 0, 'an empty group is not relayed to');
+  } finally { await s.close(); }
+});
+
+test('a startup relay the bridge refuses stops the publish, and a failed replay retries next tick', async () => {
+  const timers = [];
+  let replays = 0;
+  let allowRelay = false;
+  const s = await serve({
+    bridge: {
+      onPeerMessage: null,
+      relayToGroup: async () => true,
+      publicAudience: async () => [2],
+      sendPublicHistoryToNewcomer: async () => true,
+      replayPublicHistory: async () => { replays += 1; return false; },
+      relayOnce: async () => allowRelay,
+    },
+  }, { setInterval: (fn) => { timers.push(fn); return { unref() {} }; } });
+  try {
+    await timers[0](); await flush();
+    await timers[0](); await flush();
+    assert.equal(replays, 0, 'a refused relay stops the publish before the replay');
+    allowRelay = true;
+    await timers[0](); await flush();
+    assert.equal(replays, 1, 'the replay is attempted once the relay is accepted');
+    await timers[0](); await flush();
+    assert.equal(replays, 2, 'a failed replay is retried on the next tick');
+  } finally { await s.close(); }
+});
+
+test('server info reports the state id only when state is stored, and survives a status with no address', async () => {
+  const timers = [];
+  const store = { enabled: true, id: 'state-42', get: (key, fallback) => fallback, set: () => {} };
+  const s = await serve({ status: async () => ({ configured: true, sharedGroupLinked: true }) },
+    { store, setInterval: (fn) => { timers.push(fn); return { unref() {} }; } });
+  try {
+    const info = await (await s.get('/api/server-info')).json();
+    assert.equal(info.stateId, 'state-42');
+    await timers[0]();
+    await timers[0]();
+    const home = await s.get('/api/visitor/messages');
+    assert.equal(home.status, 200);
+  } finally { await s.close(); }
+});
+
+test('a group relay that throws is reported as a failed delivery on both visitor paths', async () => {
+  const s = await serve({
+    bridge: {
+      onPeerMessage: null,
+      relayToGroup: async () => { throw new Error('bridge down'); },
+      publicAudience: async () => [],
+      sendPublicHistoryToNewcomer: async () => true,
+      replayPublicHistory: async () => true,
+      relayOnce: async () => true,
+    },
+  });
+  try {
+    const posted = await s.get('/api/visitor/send', {
+      method: 'POST',
+      headers: { origin: allowedOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ text: 'does this reach the group?' }),
+    });
+    assert.equal(posted.status, 200);
+    const body = await posted.json();
+    assert.equal(body.messages[0].delivery, 'failed');
+    const form = await s.get('/visitor/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ text: 'and this one?' }),
+      redirect: 'manual',
+    });
+    assert.equal(form.status, 303);
   } finally { await s.close(); }
 });
