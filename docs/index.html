@@ -351,7 +351,9 @@
         .catch(function (error) { showUnavailable(); if (error && error.message) { var detail = document.createElement('span'); detail.textContent = ' (' + error.message + ')'; status.appendChild(detail); } })
         .finally(function () { if (serviceAvailable) button.disabled = false; input.focus(); });
     });
-    poll(); loadPanels(); resumeCheckout(); setInterval(poll, 5000); setInterval(loadPanels, 60000);
+    // One look each, so every panel says what happened; no timers, because the backend is gone and a
+    // closed demo should not keep asking a deleted server for news.
+    poll(); loadPanels(); resumeCheckout();
   })();
   </script>
 </body>
