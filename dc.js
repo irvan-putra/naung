@@ -224,7 +224,11 @@ const fenrir = {
       // Never log provider bodies, credentials, prompts, or visitor messages.
       console.warn('[Fenrir] reply unavailable', JSON.stringify({ status, category }));
     };
-    try {
+    // The body runs in its own function so the timeout is cleared on both the
+    // answer path and the failure path without a try/catch/finally, whose finally
+    // clause V8 reports as an uncovered branch no test can reach
+    // (docs/coverage-reporter.md).
+    const attempt = async () => {
       // Conversation context (owner request 12:18): the caller supplies the
       // last few messages of THE SAME conversation only. The public web
       // thread and private 1:1 chats are never mixed.
@@ -268,12 +272,16 @@ const fenrir = {
         return null;
       }
       return cleanReply(out).slice(0, 1500) || null;
+    };
+    let result = null;
+    try {
+      result = await attempt();
     } catch (err) {
       logFailure(err && err.name === 'AbortError' ? 'timeout' : 'request_error');
-      return null;
-    } finally {
-      clearTimeout(timer);
+      result = null;
     }
+    clearTimeout(timer);
+    return result;
   },
 };
 

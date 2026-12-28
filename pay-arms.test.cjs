@@ -258,6 +258,20 @@ test('reconciling two pending orders checks them oldest first', async () => {
   } finally { h.restore(); }
 });
 
+test('an order with no scheduled check sorts as due now', async () => {
+  const h = load({ fetchImpl: provider() });
+  try {
+    const a = await h.pay.createOrder('stark-holo');
+    const b = await h.pay.createOrder('stark-holo');
+    // Neither order has a scheduled check, so both sides of the sort fall back to zero.
+    a.nextCheckAt = undefined;
+    b.nextCheckAt = 0;
+    await h.pay.reconcilePending();
+    assert.equal(h.pay.publicOrder(a).state, 'awaiting_payment');
+    assert.equal(h.pay.publicOrder(b).state, 'awaiting_payment');
+  } finally { h.restore(); }
+});
+
 test('the reconcile interval runs on its own and survives a failure', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   let reads = 0;

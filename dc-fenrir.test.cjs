@@ -22,6 +22,11 @@ function withFenrir(settings, body) {
 
 const answer = (content) => async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content } }] }) });
 
+test('a reply that cleans down to nothing is no reply at all', () => withFenrir({}, async () => {
+  globalThis.fetch = answer('[bot]');
+  assert.equal(await fenrir.reply('hello', [], null), null, 'a label-only answer is not an answer');
+}));
+
 test('fenrir is off unless it has both a key and a base', () => {
   const saved = { key: fenrir.key, base: fenrir.base };
   try {
@@ -96,6 +101,13 @@ test('a long message is cut to the model limit before it is sent', () => withFen
   globalThis.fetch = async (url, opts) => { body = JSON.parse(opts.body); return answer('ok')(url, opts); };
   await fenrir.reply('x'.repeat(1500), [], null);
   assert.equal(body.messages.at(-1).content.length, 1000);
+}));
+
+test('an invalid answer from a provider that sent no status code is logged without a code', () => withFenrir({}, async (warnings) => {
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: '   ' } }] }) });
+  assert.equal(await fenrir.reply('hello', [], null), null);
+  assert.match(warnings[0], /"category":"invalid_response"/);
+  assert.match(warnings[0], /"status":null/);
 }));
 
 test('an http failure is logged without the body and returns nothing', () => withFenrir({}, async (warnings) => {

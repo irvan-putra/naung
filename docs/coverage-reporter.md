@@ -71,9 +71,17 @@ with count 0.
 
 ## What it means for this repository
 
-`dc.js` sits below 100 branches for this reason and no other: its Fenrir reply function is the
-three-clause shape, and every line of it runs under `dc-fenrir.test.cjs`. The gate reports the
-measured figure. Nothing is waived, no file is excluded for it, and the threshold is unchanged.
+`dc.js` used to sit below 100 branches for this reason and no other: its Fenrir reply function was
+the three-clause shape, and every line of it ran under `dc-fenrir.test.cjs`. On 2026-12-28 it was
+reshaped into `try`/`catch` with the timer cleared on both paths, and the suite reports 100.
+Nothing was waived, no file was excluded, and the threshold never moved.
+
+`pay.js` was short at the same time and not for this reason. Every shape in the table above was
+measured clean there; the arms that were missing were sub-expressions - the `|| 0` fallbacks in the
+sort comparator that orders pending orders, the `null` arm of `Number.isInteger(res.status) ? ... :
+null` on the invalid-response path, and the `|| 'Naung'` speaker fallback for a bot line with no
+actor. Each is now driven by a test that reaches it. A low figure is a hypothesis until the
+uncovered arm is named; the probe below is how it was named.
 
 If a future file needs to reach 100 branches and uses that shape, restructure it into `try`/`catch`
 with the cleanup on both paths, or `try`/`finally` without a catch. Do not exclude the file.

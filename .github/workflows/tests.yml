@@ -34,8 +34,9 @@ jobs:
       # appears here, that is a decision, not a cleanup.
       # Node's branch figure comes from V8 block ranges, and one shape is counted against a file
       # no matter how it is tested: the finally clause of a try/catch/finally. docs/coverage-reporter.md
-      # has the measurement and the control shapes. The figure is reported as measured either way.
-      # The gate went on while the figure is still short, on purpose.
+      # has the measurement and the control shapes. The two files that were short were reshaped and
+      # tested to the gate on 2026-12-28; the figure is still reported as measured, so a shortfall
+      # here is a real uncovered arm and not a reporter artifact.
       - name: unit tests, with the coverage gate
         run: |
           node --test --experimental-test-coverage \

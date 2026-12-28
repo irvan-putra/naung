@@ -54,6 +54,12 @@ test('a state directory that is a root, relative or inside the source tree is re
   assert.throws(() => withEnv({ NAUNG_DATA_DIR: path.join(__dirname, 'inside') }, () => reload('state-store')), /outside the served source tree/);
 });
 
+test('a native data directory that is relative or inside the served tree is refused', () => {
+  assert.throws(() => withEnv({ NAUNG_DATA_DIR: undefined, NAUNG_NATIVE_TEST_DIR: 'relative/dir' }, () => reload('dc')), /Native data directory must be private and outside served files/);
+  assert.throws(() => withEnv({ NAUNG_DATA_DIR: undefined, NAUNG_NATIVE_TEST_DIR: __dirname }, () => reload('dc')), /Native data directory/);
+  assert.throws(() => withEnv({ NAUNG_DATA_DIR: undefined, NAUNG_NATIVE_TEST_DIR: path.join(__dirname, 'inside') }, () => reload('dc')), /Native data directory/);
+});
+
 test('a state directory outside the tree is used, and keeps what it is given', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'naung-state-'));
   const store = withEnv({ NAUNG_DATA_DIR: dir }, () => reload('state-store'));

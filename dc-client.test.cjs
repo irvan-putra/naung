@@ -908,6 +908,20 @@ test('a character account speaking outside its own chat is answered once, and an
   assert.match(b.sent.at(-1).text, /You said: hello bot/);
 });
 
+test('a bot line inside the history window is labelled for a character and for the main account', async () => {
+  const b = bootedCore({ messages: {
+    331: { id: 331, fromId: 9, text: 'hello there' },
+    101: { id: 101, fromId: 1, text: 'an earlier answer' },
+  } });
+  await b.dc.ensureBoot();
+  // The window is everything but the newest id, so the bot line has to sit before it.
+  b.core.rpc.getMessageIds = async () => [100, 101, 999];
+  await b.dc.onIncoming(2, { msgId: 331, chatId: 900 });
+  assert.match(b.sent.at(-1).text, /You said: hello there/);
+  await b.dc.onIncoming(1, { msgId: 331, chatId: 900 });
+  assert.match(b.sent.at(-1).text, /You said: hello there/);
+});
+
 test('an ai reply that throws, and an enabled ai that answers nothing, both fall back to an echo', async () => {
   const b = bootedCore({ messages: { 302: { id: 302, fromId: 9, text: 'still there?' } } });
   await b.dc.ensureBoot();
