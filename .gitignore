@@ -7,3 +7,6 @@ bin/
 .DS_Store
 vendor/deltachat-jsonrpc-client/
 vendor/*.tgz
+
+# the coverage report this run measured: a build output, not a source file
+coverage/

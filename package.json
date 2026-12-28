@@ -18,5 +18,8 @@
   },
   "overrides": {
     "@deltachat/jsonrpc-client": "file:vendor/deltachat-jsonrpc-client"
+  },
+  "devDependencies": {
+    "c8": "^10.1.3"
   }
 }
