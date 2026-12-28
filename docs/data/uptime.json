@@ -1,23 +1,24 @@
 {
   "check": "uptime",
-  "ran_at": "2026-12-27T16:00:27+07:00",
-  "status": "ok",
+  "ran_at": "2026-12-28T16:05:28+07:00",
+  "status": "closed",
   "frontend": {
     "url": "https://vanipy.com/naung/",
     "http_status": 200,
-    "ms": 199
+    "ms": 247
   },
   "backend": {
     "url": "https://irvan.app.neoapp.id/",
-    "http_status": 301,
-    "ms": 970
+    "http_status": 404,
+    "ms": 652
   },
   "api": {
     "url": "https://irvan.app.neoapp.id/api/server-info",
-    "http_status": 200,
-    "json": true,
-    "ms": 981
+    "http_status": 404,
+    "json": false,
+    "ms": 679,
+    "body_head": "404 page not found"
   },
   "expected_interval_hours": 24,
-  "note": "The backend root redirects by design; the api probe is the health signal: /api/server-info must answer 200 with JSON."
+  "note": "The NEO project was deleted on 2026-12-28, so the provider answers 404 on every route; the backend is recorded as closed, not failing."
 }

@@ -34,7 +34,9 @@ async function probeJson(url) {
     const body = await r.text();
     let json = false;
     try { JSON.parse(body); json = true; } catch {}
-    return { url, http_status: r.status, json, ms: Date.now() - start };
+    const out = { url, http_status: r.status, json, ms: Date.now() - start };
+    if (!json) out.body_head = body.slice(0, 40).trim();
+    return out;
   } catch (e) {
     return { url, error: e.name || "Error", ms: Date.now() - start };
   }
@@ -49,11 +51,21 @@ try {
   const feOk = fe.http_status === 200;
   const beOk = be.http_status != null && be.http_status < 500;
   const apiOk = api.http_status === 200 && api.json === true;
-  data = { check: "uptime", ran_at: wibNow(), status: feOk && beOk && apiOk ? "ok" : "failed",
+  // A project the provider has deleted answers 404 on every route, with its own
+  // not-found body. That is closed, not down (2026-12-28, when the NEO project
+  // was deleted): the frontend keeps being probed, the backend is recorded as
+  // closed, and the run stays green. A failing frontend still fails.
+  const gone = be.http_status === 404 && api.http_status === 404 &&
+               (api.body_head || "").startsWith("404 page not found");
+  const status = gone ? (feOk ? "closed" : "failed")
+                      : (feOk && beOk && apiOk ? "ok" : "failed");
+  data = { check: "uptime", ran_at: wibNow(), status,
            frontend: fe, backend: be, api,
            expected_interval_hours: INTERVAL_HOURS,
-           note: "The backend root redirects by design; the api probe is the health signal: /api/server-info must answer 200 with JSON." };
-  if (!(feOk && beOk && apiOk)) code = 1;
+           note: gone
+             ? "The NEO project was deleted on 2026-12-28, so the provider answers 404 on every route; the backend is recorded as closed, not failing."
+             : "The backend root redirects by design; the api probe is the health signal: /api/server-info must answer 200 with JSON." };
+  if (status === "failed") code = 1;
 } catch (e) {
   data = { check: "uptime", ran_at: wibNow(), status: "failed", error: e.name || "Error",
            expected_interval_hours: INTERVAL_HOURS };
