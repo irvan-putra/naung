@@ -103,12 +103,19 @@ test('the rate limiter enforces the gap, the window, the cleanup and the entry c
 test('the sweep drops the records whose window has expired and keeps the live ones', () => {
   const records = new Map([
     ['expired', { windowStart: 1000, count: 1, lastAt: 1000 }],
-    ['live', { windowStart: 61_000, count: 1, lastAt: 61_000 }],
     ['boundary', { windowStart: 61_000, count: 1, lastAt: 61_000 }],
+    ['fresh', { windowStart: 61_500, count: 1, lastAt: 61_500 }],
   ]);
-  // 62_000 with a 1000ms window: anything whose window started at or before 61_000 is over.
-  assert.deepEqual(sweepExpired(records, 62_000, 1000), ['expired', 'live', 'boundary']);
-  assert.equal(records.size, 0, 'every expired record is gone, not just the first');
+  // 62_000 with a 1000ms window: a record whose window started at or before 61_000 is over, and
+  // one that started at 61_500 has half its window left. The live record is in the same map as the
+  // expired ones on purpose: the ids this returns are only meaningful if they leave it out, and a
+  // comparison that dropped everything would still return a plausible-looking list.
+  assert.deepEqual(sweepExpired(records, 62_000, 1000), ['expired', 'boundary']);
+  assert.deepEqual(
+    [...records.keys()],
+    ['fresh'],
+    'every expired record is gone, not just the first, and the live one is still there'
+  );
 
   const kept = new Map([['fresh', { windowStart: 61_500, count: 1, lastAt: 61_500 }]]);
   assert.deepEqual(sweepExpired(kept, 62_000, 1000), []);
