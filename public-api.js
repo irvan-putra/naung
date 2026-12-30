@@ -49,14 +49,27 @@ function clientKey(req, trustForwardedFor = false) {
   return first || (req.socket && req.socket.remoteAddress) || 'unknown';
 }
 
+// The sweep is what keeps the map bounded when a limiter sees many one-off callers. It is its own
+// function because nothing outside can see the map: called inline, the only thing a test could
+// assert is that the call happened, and this returns the ids it dropped so a test can assert what
+// it did.
+function sweepExpired(records, now, windowMs) {
+  const dropped = [];
+  for (const [id, record] of records) {
+    if (now - record.windowStart >= windowMs) {
+      records.delete(id);
+      dropped.push(id);
+    }
+  }
+  return dropped;
+}
+
 function createRateLimiter({ maxRequests, windowMs, minIntervalMs = 0, maxEntries = 10000 }) {
   const records = new Map();
   let lastCleanup = 0;
   return function check(key, now = Date.now()) {
     if (now - lastCleanup > 60_000) {
-      for (const [id, record] of records) {
-        if (now - record.windowStart >= windowMs) records.delete(id);
-      }
+      sweepExpired(records, now, windowMs);
       lastCleanup = now;
     }
     let record = records.get(key);
@@ -77,4 +90,4 @@ function createRateLimiter({ maxRequests, windowMs, minIntervalMs = 0, maxEntrie
   };
 }
 
-module.exports = { PAGES_ORIGIN, allowedPagesOrigin, visitorCorsHeaders, publicReadCorsHeaders, checkoutCorsHeaders, clientKey, createRateLimiter };
+module.exports = { PAGES_ORIGIN, allowedPagesOrigin, visitorCorsHeaders, publicReadCorsHeaders, checkoutCorsHeaders, clientKey, createRateLimiter, sweepExpired };

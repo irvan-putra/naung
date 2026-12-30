@@ -6,7 +6,7 @@ const path = require('node:path');
 
 const { replayPublicOriginals } = require('./public-replay');
 const { messageView, historyTurns, cleanReply } = require('./chat-identity');
-const { clientKey, createRateLimiter, checkoutCorsHeaders, publicReadCorsHeaders, allowedPagesOrigin } = require('./public-api');
+const { clientKey, createRateLimiter, sweepExpired, checkoutCorsHeaders, publicReadCorsHeaders, allowedPagesOrigin } = require('./public-api');
 const { CharacterTeam } = require('./character-team');
 
 function rpcWith(messages, byChat = {}) {
@@ -90,6 +90,29 @@ test('the rate limiter enforces the gap, the window, the cleanup and the entry c
   assert.equal(evicting('a', 10).allowed, true);
   assert.equal(evicting('b', 20).allowed, true);
   assert.equal(evicting('c', 30).allowed, true, 'the oldest entry is evicted rather than growing without bound');
+
+  // The sweep is the other half of staying bounded: once a minute the limiter drops the records
+  // whose window has expired. It runs on the first call after the minute, and the request that
+  // triggered it is answered normally.
+  const swept = createRateLimiter({ maxRequests: 1, windowMs: 1000 });
+  assert.equal(swept('a', 1000).allowed, true);
+  assert.equal(swept('a', 62_000).allowed, true, 'the sweep runs and an expired record starts a new window');
+  assert.equal(swept('a', 62_500).allowed, false, 'the window that started after the sweep still counts');
+});
+
+test('the sweep drops the records whose window has expired and keeps the live ones', () => {
+  const records = new Map([
+    ['expired', { windowStart: 1000, count: 1, lastAt: 1000 }],
+    ['live', { windowStart: 61_000, count: 1, lastAt: 61_000 }],
+    ['boundary', { windowStart: 61_000, count: 1, lastAt: 61_000 }],
+  ]);
+  // 62_000 with a 1000ms window: anything whose window started at or before 61_000 is over.
+  assert.deepEqual(sweepExpired(records, 62_000, 1000), ['expired', 'live', 'boundary']);
+  assert.equal(records.size, 0, 'every expired record is gone, not just the first');
+
+  const kept = new Map([['fresh', { windowStart: 61_500, count: 1, lastAt: 61_500 }]]);
+  assert.deepEqual(sweepExpired(kept, 62_000, 1000), []);
+  assert.equal(kept.size, 1, 'a record still inside its window is left alone');
 });
 
 test('the cors helpers answer only for the published origin', () => {
