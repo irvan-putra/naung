@@ -5,7 +5,7 @@ A fictional-store demo with a public chat frontend on GitHub Pages and a chat ba
 - **Frontend:** https://vanipy.com/naung/ (GitHub Pages, `main/docs`)
 - **Backend:** https://irvan.app.neoapp.id/ (Biznet NEO). It owns the public chat data, Delta Chat relay, bot replies and sandbox shop.
 - **Uptime probe:** `.github/workflows/uptime.yml` runs `scripts/uptime.mjs` every 6 hours; results land in `docs/data/uptime.json` (moved into this repo 2026-12-01).
-- **Public data snapshot:** `scripts/snapshot-public.mjs`, run daily by `.github/workflows/snapshot.yml`, exports the public conversation, catalogue and bot identity to `archive/live/`. The backend has no durable volume, so this repo is the copy that outlives a pod replacement.
+- **Public data snapshot:** `archive/live/` holds the public conversation, catalogue and bot identity as the export last read them, on 27 December 2026. The daily workflow that made it was removed on 31 December 2026: the NEO project it read was deleted on 28 December, so every route answers 404.
 - **Public chat API:** `GET /api/visitor/messages` and `POST /api/visitor/send` on the NEO host. The Pages frontend uses cross-origin requests to these routes.
 
 The Pages frontend renders the live fictional catalog, stock, Delta Chat bot status and public invite, archived public conversation, and server details from read-only JSON routes. Its backend base URL is configured once in `docs/index.html`. Sandbox checkout runs on Pages; the NEO host keeps the backend APIs, Delta Chat bot and payment notifications. Human-facing NEO paths redirect permanently to their matching Pages sections. Existing bot-issued NEO checkout links redirect with order details preserved.
@@ -65,7 +65,7 @@ He sets all five, not an agent.
 
 ## Public data snapshot
 
-`scripts/snapshot-public.mjs` exports what the service publishes and nothing else: the public web conversation, the catalogue with stock, and the public bot identity (addresses, group invite, flags), into `archive/live/`. `.github/workflows/snapshot.yml` runs it daily and commits the result, so the public conversation outlives the backend. The script only GETs the same read-only routes the Pages frontend uses; it never posts, never restarts the service, and never reads a private route.
+`archive/live/` holds what the service published, as the export last read it on 27 December 2026: the public web conversation, the catalogue with stock, and the public bot identity (addresses, group invite, flags). The daily snapshot workflow and the script it ran were removed on 31 December 2026, because the NEO project was deleted on 28 December and every route on that host now answers 404. What is here stays as the copy that outlives the pod, and nothing writes to it any more.
 
 Three things it cannot capture, because no public route exposes them: orders, reservations and payment events (the Midtrans sandbox dashboard is their only record, and a paid order shows up here as lower stock), private 1:1 chats and messages posted only in the group, and the native account databases and keys. `archive/live/README.md` has the details and the limits.
 
