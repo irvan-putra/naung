@@ -3,6 +3,9 @@ const assert = require('node:assert/strict');
 const os = require('node:os');
 const fs = require('node:fs');
 const path = require('node:path');
+const { once } = require('node:events');
+const childProcess = require('node:child_process');
+const { syncBuiltinESMExports } = require('node:module');
 const { createDc } = require('./dc');
 
 // createDc is the seam: a test hands it a store, an environment and a way to start a core, so the
@@ -985,9 +988,32 @@ test('the default core importer starts the packaged rpc server offline', async (
   const store = { enabled: false, root, get: (key, fallback) => (key === 'bridge' ? saved : fallback), set: () => {} };
   const env = { NAUNG_NATIVE_TEST_DIR: root };
   const dc = createDc({ store, env, existsSync: () => false, process: { on() {}, env } });
-  await assert.rejects(() => dc.ensureBoot(), /Saved public group exists but native account is missing/);
-  assert.match(String(dc.state.coreVersion), /^v?\d+\.\d+\.\d+/, 'the real core answered with its version');
-  assert.equal(dc.coreSource(), 'npm prebuilt (chatmail/core)');
+  const originalSpawn = childProcess.spawn;
+  const children = [];
+  childProcess.spawn = (...args) => {
+    const child = originalSpawn(...args);
+    // The close listener goes on at spawn time, not in the teardown: a child that has already
+    // closed before the teardown runs would never emit close again, and once(child, 'close')
+    // would wait forever, turning this green into a timeout instead of the EPIPE it fixes.
+    const closed = new Promise((resolve) => child.once('close', resolve));
+    children.push({ child, closed });
+    return child;
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(() => dc.ensureBoot(), /Saved public group exists but native account is missing/);
+    assert.match(String(dc.state.coreVersion), /^v?\d+\.\d+\.\d+/, 'the real core answered with its version');
+    assert.equal(dc.coreSource(), 'npm prebuilt (chatmail/core)');
+    assert.equal(children.length, 1, 'the packaged rpc server child was captured');
+  } finally {
+    childProcess.spawn = originalSpawn;
+    syncBuiltinESMExports();
+    await Promise.all(children.map(async ({ child, closed }) => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      await closed;
+      for (const stream of child.stdio) stream?.destroy();
+    }));
+  }
 });
 test('a message with no text is dropped, and a history with a human line is answered', async () => {
   const b = bootedCore({ messages: {
