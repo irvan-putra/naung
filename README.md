@@ -31,28 +31,27 @@ The intended browser origin is exactly `https://vanipy.com`. The backend returns
 
 The current rate limiter is in-memory and per process; it resets on restart and is not a substitute for a provider-level abuse/WAF limit. The code defaults to the socket peer address for per-IP limits. `NAUNG_TRUST_PROXY_XFF=true` is an opt-in to use the first `X-Forwarded-For` value; only set it after confirming NEO ingress strips client-supplied forwarding headers and sets its own. Until then, clients may share the proxy socket key, so the per-IP allowance can apply to all visitors behind that proxy.
 
-
 ## Host configuration
 
 The service reads its configuration from environment variables set on the NEO App. Only the names are recorded here; every value lives in the NEO portal, and the secret ones have no copy in this repo. Recreating the app means setting these again.
 
-| Variable | What it does |
-| --- | --- |
-| `PORT` | Port the service listens on. |
-| `PUBLIC_BASE_URL` | Public base for bot-issued checkout links; defaults to the NEO host. |
-| `DC_DEMO_PUBLIC=1` | Opens the Delta Chat demo pages without a password. |
-| `DC_DEMO_PASSWORD` | HTTP Basic gate for those pages when public mode is off. Secret. |
-| `DELTA_CHAT_RPC_SERVER` | Points at an already-running core instead of the bundled binary. |
-| `FENRIR_API_KEY` | AI replies. Secret. |
-| `FENRIR_BASE_URL`, `FENRIR_MODEL`, `FENRIR_MAX_REQUESTS` | AI endpoint, model and request cap. |
-| `MIDTRANS_SERVER_KEY` | Sandbox server key, used to verify payment notifications. Secret. |
-| `MIDTRANS_CLIENT_KEY` | Sandbox client key, public by design (Snap JS). |
-| `NAUNG_DATA_DIR` | Private state directory outside the source tree. Without it nothing persists across a restart. |
-| `NAUNG_BUNDLED_HISTORY=1` | Imports the committed seed into a fresh state directory. |
-| `NAUNG_HISTORY_SEED_PATH` | Imports a private seed instead of the bundled one. |
-| `NAUNG_OWNER_CONTACT_INVITE` | Owner contact invite for the group auto-add. Secret. |
-| `NAUNG_TRUST_PROXY_XFF=true` | Trusts the first `X-Forwarded-For` value for per-IP limits. |
-| `NAUNG_NATIVE_TEST_DIR` | Test-only scratch directory. |
+| Variable                                                 | What it does                                                                                   |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `PORT`                                                   | Port the service listens on.                                                                   |
+| `PUBLIC_BASE_URL`                                        | Public base for bot-issued checkout links; defaults to the NEO host.                           |
+| `DC_DEMO_PUBLIC=1`                                       | Opens the Delta Chat demo pages without a password.                                            |
+| `DC_DEMO_PASSWORD`                                       | HTTP Basic gate for those pages when public mode is off. Secret.                               |
+| `DELTA_CHAT_RPC_SERVER`                                  | Points at an already-running core instead of the bundled binary.                               |
+| `FENRIR_API_KEY`                                         | AI replies. Secret.                                                                            |
+| `FENRIR_BASE_URL`, `FENRIR_MODEL`, `FENRIR_MAX_REQUESTS` | AI endpoint, model and request cap.                                                            |
+| `MIDTRANS_SERVER_KEY`                                    | Sandbox server key, used to verify payment notifications. Secret.                              |
+| `MIDTRANS_CLIENT_KEY`                                    | Sandbox client key, public by design (Snap JS).                                                |
+| `NAUNG_DATA_DIR`                                         | Private state directory outside the source tree. Without it nothing persists across a restart. |
+| `NAUNG_BUNDLED_HISTORY=1`                                | Imports the committed seed into a fresh state directory.                                       |
+| `NAUNG_HISTORY_SEED_PATH`                                | Imports a private seed instead of the bundled one.                                             |
+| `NAUNG_OWNER_CONTACT_INVITE`                             | Owner contact invite for the group auto-add. Secret.                                           |
+| `NAUNG_TRUST_PROXY_XFF=true`                             | Trusts the first `X-Forwarded-For` value for per-IP limits.                                    |
+| `NAUNG_NATIVE_TEST_DIR`                                  | Test-only scratch directory.                                                                   |
 
 Every value lives only on the NEO project, and NEO treats the secret ones as write-only: an agent can list the names but cannot read the values, and only the owner can reveal one in the portal. So each secret has a written recovery path rather than a stored copy, and every one of them can be regenerated:
 
@@ -116,7 +115,8 @@ Delta Chat handset timestamps remain under the handset client's own settings.
 
 One line per open item, and the line points at the issue that carries it.
 
-- [#1 Vendor senyap's TypeScript bindings instead of taking them from npm](https://github.com/irvan-putra/naung/issues/1)
-- [#2 Mutation testing: the gate, the weekly run and the first measurement](https://github.com/irvan-putra/naung/issues/2)
+- **The bot's own dependencies.** Vendor senyap's TypeScript bindings instead of taking them from npm (#1).
+- **The coverage gate.** Lines and functions at 100 with branches short in server.js, pay.js and dc.js (#3); the gate prints a figure and publishes no point (#4).
+- **Mutation testing.** The gate, the weekly run and the first measurement (#2).
 
 Built with AI assistance (Instinct and others). Not everything has been reviewed by Irvan.
