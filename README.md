@@ -118,6 +118,5 @@ One line per open item, and the line points at the issue that carries it.
 
 - **The bot's own dependencies.** Vendor senyap's TypeScript bindings instead of taking them from npm (#1).
 - **The coverage gate.** Lines and functions at 100 with branches short in server.js, pay.js and dc.js (#3); the gate prints a figure and publishes no point (#4).
-- **Mutation testing.** The gate, the weekly run and the first measurement (#2).
 
 Built with AI assistance (Instinct and others). Not everything has been reviewed by Irvan.
