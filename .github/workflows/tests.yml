@@ -47,6 +47,7 @@ jobs:
       # tested to the gate on 2026-12-28; the figure is still reported as measured, so a shortfall
       # here is a real uncovered arm and not a reporter artifact.
       - name: unit tests, with the coverage gate
+        id: tests
         run: |
           node --test --experimental-test-coverage \
             --test-coverage-exclude='*.test.cjs' \
@@ -90,7 +91,10 @@ jobs:
         run: |
           test -f "$RUNNER_TEMP/ratchet.ok" || { echo "the ratchet wrote no marker, so no floor was judged"; exit 1; }
       - name: Record this run's coverage in the repository
-        if: always() && github.event_name != 'pull_request'
+        # The tests passing is a condition of recording (patuh#76): a run whose unit tests failed
+        # measures what the failure left behind, and a point from it is a figure the ratchet then
+        # holds this repository to. The gate and the floor still run whatever happened.
+        if: always() && github.event_name != 'pull_request' && steps.tests.outcome == 'success'
         run: |
           test -f coverage/coverage-summary.json || { echo "no istanbul summary found, so nothing was recorded"; exit 0; }
           COVERAGE_ROOT="$PWD" python3 "$RUNNER_TEMP/coverage_point.py" --istanbul coverage/coverage-summary.json --source-path character-team.js --source-path chat-identity.js --source-path dc.js --source-path history-seed.js --source-path owner-group.js --source-path pay.js --source-path public-api.js --source-path public-replay.js --source-path server.js --source-path state-store.js
